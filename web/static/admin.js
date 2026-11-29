@@ -1,0 +1,326 @@
+// Admin page: sign-in, Zerodha connect, live status, AUM upload and the fund side panel.
+import { createScreener, el, fmtPct, initTheme } from "/static/app.js";
+
+const KITE_MESSAGES = {
+  signed_out: "Your admin session ended. Sign in and click Connect Zerodha again.",
+  cancelled: "Zerodha login was cancelled.",
+  bad_state: "That login link expired. Click Connect Zerodha again.",
+  bad_token: "Zerodha did not send a valid login token. Please try again.",
+  exchange_failed: "Zerodha rejected the login (it may have expired). Click Connect Zerodha again.",
+  user_not_allowed: "This Zerodha account isn't allowed for this app.",
+  invalid_token: "Zerodha didn't accept the session. Please try again.",
+  not_configured: "The server has no Kite API key/secret configured.",
+};
+
+const $ = (id) => document.getElementById(id);
+let csrf = null;
+let funds = { as_of: null, indices: {} };
+let screener = null;
+let statusTimer = null;
+let pendingUpload = null;
+let panelId = null;
+let panelTrigger = null;
+let noticeTimer = null;
+
+class ApiError extends Error {
+  constructor(status, message, data) { super(message); this.status = status; this.data = data; }
+}
+
+async function api(path, { method = "GET", json, form } = {}) {
+  const headers = {};
+  let body;
+  if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
+  if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
+  if (form) body = form;
+  const res = await fetch(path, { method, headers, body, credentials: "same-origin" });
+  let data = null;
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) throw new ApiError(res.status, (data && data.detail) || `Request failed (${res.status})`, data);
+  return data;
+}
+
+function notice(message, kind = "ok") {
+  const box = $("notice");
+  box.textContent = message;
+  box.className = `notice ${kind === "ok" ? "notice-ok" : "notice-error"}`;
+  box.hidden = false;
+  clearTimeout(noticeTimer);
+  if (kind === "ok") noticeTimer = setTimeout(() => { box.hidden = true; }, 8000);
+}
+
+function handleError(e) {
+  if (e instanceof ApiError && e.status === 401) { showLogin("Your session ended. Please sign in again."); return; }
+  notice(e.message || "Something went wrong.", "error");
+}
+
+function fmtTime(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  }) + " IST";
+}
+
+// ---------- sign in / out ----------
+function showLogin(message = "") {
+  csrf = null;
+  clearInterval(statusTimer);
+  statusTimer = null;
+  closePanel();
+  pendingUpload = null;
+  $("commitBtn").hidden = true;
+  $("uploadPreview").hidden = true;
+  $("fileInput").value = "";
+  $("notice").hidden = true;
+  $("adminView").hidden = true;
+  $("logoutBtn").hidden = true;
+  $("loginView").hidden = false;
+  $("loginError").textContent = message;
+  $("loginUser").focus();
+}
+
+async function showAdmin(username) {
+  $("loginView").hidden = true;
+  $("adminView").hidden = false;
+  $("logoutBtn").hidden = false;
+  $("adminUser").textContent = username;
+  if (!screener) {
+    screener = createScreener({ mount: $("screener"), onRowClick: openPanel });
+    screener.onUpdate((row) => { if (row.id === panelId) fillPanelReturns(row); });
+  }
+  if (!statusTimer) {
+    statusTimer = setInterval(() => refreshStatus().catch((e) => {
+      if (e instanceof ApiError && e.status === 401) showLogin("Your session ended. Please sign in again.");
+    }), 15000);
+  }
+  try {
+    await Promise.all([refreshStatus(), loadFunds(), loadAudit()]);
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("loginBtn");
+  btn.disabled = true;
+  $("loginError").textContent = "";
+  try {
+    const data = await api("/api/admin/login", {
+      method: "POST", json: { username: $("loginUser").value, password: $("loginPass").value },
+    });
+    csrf = data.csrf;
+    $("loginPass").value = "";
+    btn.disabled = false;
+    await showAdmin(data.username);
+  } catch (err) {
+    $("loginError").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("logoutBtn").addEventListener("click", async () => {
+  try { await api("/api/admin/logout", { method: "POST" }); } catch { /* already signed out */ }
+  showLogin("");
+});
+
+// ---------- status ----------
+async function refreshStatus() {
+  const s = await api("/api/admin/status");
+  const k = s.kite;
+  $("kiteState").textContent = k.connected ? `Connected as ${k.kite_user_id}` : "Not connected today";
+  $("kiteState").className = `big ${k.connected ? "pos" : "neg"}`;
+  $("kiteDetail").textContent = k.connected
+    ? `Valid until ${fmtTime(k.valid_until)} · feed: ${k.feed_message || k.feed_state}`
+    : "Click Connect Zerodha, then log in with your Zerodha ID, password and TOTP.";
+  const btn = $("connectBtn");
+  btn.textContent = k.connected ? "Reconnect Zerodha" : "Connect Zerodha";
+  btn.classList.toggle("btn-primary", !k.connected);
+  $("lastTick").textContent = fmtTime(k.last_tick);
+  $("viewers").textContent = String(s.viewers);
+  $("fundsAsOf").textContent = s.funds_as_of || "No data uploaded";
+  $("rollbackBtn").hidden = !s.has_previous_funds;
+}
+
+async function loadFunds() {
+  funds = await api("/api/admin/funds");
+}
+
+async function loadAudit() {
+  const rows = await api("/api/admin/audit");
+  $("auditList").replaceChildren(...rows.map((r) => el("li", {},
+    el("span", { class: "mono muted", text: fmtTime(new Date(r.ts * 1000).toISOString()) }), " ",
+    el("strong", { text: r.event }), ` ${r.actor || ""}${r.detail ? ` · ${r.detail}` : ""}`)));
+}
+
+// ---------- Zerodha ----------
+$("connectBtn").addEventListener("click", async () => {
+  const btn = $("connectBtn");
+  btn.disabled = true;
+  try {
+    const { url } = await api("/api/admin/kite/start", { method: "POST" });
+    window.location.assign(url);
+  } catch (e) {
+    handleError(e);
+    btn.disabled = false;
+  }
+});
+
+$("pasteForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/admin/kite/token", { method: "POST", json: { token: $("pasteInput").value } });
+    $("pasteInput").value = "";
+    notice(`Zerodha connected as ${r.kite_user_id}.`);
+    await Promise.all([refreshStatus(), loadAudit()]);
+  } catch (err) {
+    handleError(err);
+  }
+});
+
+function handleKiteRedirect() {
+  const params = new URLSearchParams(location.search);
+  const result = params.get("kite");
+  if (!result) return;
+  history.replaceState(null, "", "/admin");
+  if (result === "connected") notice("Zerodha connected. Live prices are streaming to all viewers.");
+  else notice(KITE_MESSAGES[params.get("reason")] || "Zerodha connection failed. Please try again.", "error");
+}
+
+// ---------- AUM upload ----------
+function renderPreview(title, items, isError) {
+  const box = $("uploadPreview");
+  box.replaceChildren(el("strong", { class: isError ? "neg" : "", text: title }),
+    el("ul", {}, ...items.map((t) => el("li", { text: t }))));
+  box.hidden = false;
+}
+
+$("fileInput").addEventListener("change", () => {
+  pendingUpload = null;
+  $("commitBtn").hidden = true;
+  $("uploadPreview").hidden = true;
+});
+
+$("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = $("fileInput").files[0];
+  if (!file) return;
+  pendingUpload = null;
+  $("commitBtn").hidden = true;
+  const form = new FormData();
+  form.append("file", file);
+  $("checkBtn").disabled = true;
+  try {
+    const r = await api("/api/admin/funds/preview", { method: "POST", form });
+    pendingUpload = r.upload_id;
+    renderPreview(`Looks good: ${r.index_count} indices, ${r.fund_count} funds, as of ${r.as_of}`,
+      [...r.changes, ...r.warnings], false);
+    $("commitBtn").hidden = false;
+  } catch (err) {
+    if (err.data && Array.isArray(err.data.errors)) renderPreview("This file can't be used:", err.data.errors, true);
+    else handleError(err);
+  } finally {
+    $("checkBtn").disabled = false;
+  }
+});
+
+$("commitBtn").addEventListener("click", async () => {
+  if (!pendingUpload) return;
+  const uploadId = pendingUpload;
+  pendingUpload = null;
+  $("commitBtn").disabled = true;
+  try {
+    const r = await api("/api/admin/funds/commit", { method: "POST", json: { upload_id: uploadId } });
+    $("commitBtn").hidden = true;
+    $("uploadPreview").hidden = true;
+    $("fileInput").value = "";
+    notice(`Fund data updated (as of ${r.as_of}).`);
+    await Promise.all([loadFunds(), refreshStatus(), loadAudit()]);
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401) && !$("commitBtn").hidden) pendingUpload = uploadId;
+    handleError(err);
+  } finally {
+    $("commitBtn").disabled = false;
+  }
+});
+
+$("rollbackBtn").addEventListener("click", async () => {
+  if (!window.confirm("Go back to the previous fund data?")) return;
+  try {
+    const r = await api("/api/admin/funds/rollback", { method: "POST" });
+    notice(`Rolled back. Fund data is now as of ${r.as_of}.`);
+    await Promise.all([loadFunds(), refreshStatus(), loadAudit()]);
+  } catch (err) {
+    handleError(err);
+  }
+});
+
+// ---------- side panel ----------
+function fundSection(title, list, emptyText) {
+  const body = list.length
+    ? el("ol", { class: "fund-list" }, ...list.map((f) => el("li", {}, el("span", {},
+      el("span", { class: "fund-name", text: f.name }),
+      el("span", { class: "fund-aum mono", text: `₹${f.aum_cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} cr` })))))
+    : el("p", { class: "muted", text: emptyText });
+  return el("section", { class: "fund-section" }, el("h3", { text: title }), body);
+}
+
+function fillPanelReturns(row) {
+  $("panelReturns").replaceChildren(...[["1D", "day"], ["1Y", "1Y"], ["5Y", "5Y"]].map(([label, key]) => {
+    const v = fmtPct(row.returns ? row.returns[key] : null);
+    return el("div", { class: "stat" }, el("span", { class: "stat-label", text: label }),
+      el("span", { class: `stat-value ${v.cls}`, text: v.text }));
+  }));
+}
+
+function openPanel(id, trigger) {
+  const row = screener && screener.getRow(id);
+  if (!row) return;
+  panelId = id;
+  panelTrigger = trigger;
+  const f = funds.indices[id] || { etfs: [], index_funds: [], proxy_note: null };
+  $("panelTitle").textContent = row.name;
+  $("panelCategory").textContent = row.category;
+  fillPanelReturns(row);
+  $("panelBody").replaceChildren(
+    fundSection("Largest ETFs", f.etfs, "No ETF with AUM ≥ ₹10 cr tracks this index."),
+    fundSection("Largest Index Funds", f.index_funds, "No index fund with AUM ≥ ₹10 cr tracks this index."),
+    el("p", { class: "muted small", text: `AUM in ₹ crore · as of ${funds.as_of || "—"}` }),
+    f.proxy_note ? el("p", { class: "muted small", text: f.proxy_note }) : null,
+  );
+  $("panel").hidden = false;
+  $("backdrop").hidden = false;
+  $("panelClose").focus();
+}
+
+function closePanel() {
+  if (panelId === null) return;
+  $("panel").hidden = true;
+  $("backdrop").hidden = true;
+  const id = panelId;
+  panelId = null;
+  let target = panelTrigger;
+  if (!target || !document.contains(target)) target = document.querySelector('tr[data-id="' + CSS.escape(id) + '"]');
+  panelTrigger = null;
+  if (target) target.focus();
+}
+
+$("panelClose").addEventListener("click", closePanel);
+$("backdrop").addEventListener("click", closePanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); });
+
+// ---------- start ----------
+async function init() {
+  initTheme();
+  try {
+    const me = await api("/api/admin/me");
+    csrf = me.csrf;
+    handleKiteRedirect();
+    await showAdmin(me.username);
+  } catch (e) {
+    showLogin(e instanceof ApiError && e.status === 401 ? "" : e.message);
+    handleKiteRedirect();
+  }
+}
+
+init();

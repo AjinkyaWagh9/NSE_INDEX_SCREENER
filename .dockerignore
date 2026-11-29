@@ -1,0 +1,20 @@
+# Allowlist: exclude everything, then re-include only what the image needs.
+*
+!requirements-web.txt
+!constraints-web.txt
+!screener
+!web
+!data/ETF_Index_Shortlist.xlsx
+**/__pycache__
+**/*.pyc
+**/*.db
+**/*.db-*
+**/*.log
+**/.token_cache.json
+**/secrets_local.py
+**/nav_cache
+**/selftest.txt
+screener/desktop
+screener/tools
+screener/NSEScreener.spec
+screener/BUILD.md

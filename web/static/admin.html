@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Admin · NSE Index Screener</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+  <header class="header-bar">
+    <div class="brand">
+      <div class="logo">NSE</div>
+      <h1 class="title">Index Screener · Admin</h1>
+    </div>
+    <div class="header-actions">
+      <div class="badge"><span id="statusDot" class="status-dot dot-wait"></span><span id="statusText">Connecting…</span></div>
+      <span class="updated">Updated: <span id="lastUpdated" class="mono">—</span></span>
+      <button id="themeToggleBtn" class="btn" type="button">☀️ Light</button>
+      <button id="logoutBtn" class="btn" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <div id="notice" class="notice" role="status" hidden></div>
+
+  <main id="loginView" class="login-wrap" hidden>
+    <form id="loginForm" class="card login-card">
+      <h2>Admin sign in</h2>
+      <label>Username<input id="loginUser" class="input" name="username" autocomplete="username" maxlength="64" required></label>
+      <label>Password<input id="loginPass" class="input" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <p id="loginError" class="error-text" role="alert"></p>
+      <button id="loginBtn" class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <main id="adminView" class="admin-main" hidden>
+    <section class="cards">
+      <div class="card">
+        <h2>Zerodha</h2>
+        <p id="kiteState" class="big">—</p>
+        <p id="kiteDetail" class="muted"></p>
+        <div class="row-gap"><button id="connectBtn" class="btn btn-primary" type="button">Connect Zerodha</button></div>
+        <details class="paste">
+          <summary>Paste token instead</summary>
+          <form id="pasteForm">
+            <input id="pasteInput" class="input" type="password" placeholder="Redirected address or access token" maxlength="2048" required>
+            <button class="btn" type="submit">Connect</button>
+          </form>
+        </details>
+      </div>
+      <div class="card">
+        <h2>Live feed</h2>
+        <dl class="facts">
+          <dt>Last tick</dt><dd id="lastTick" class="mono">—</dd>
+          <dt>Viewers online</dt><dd id="viewers" class="mono">—</dd>
+          <dt>Signed in as</dt><dd id="adminUser">—</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h2>Fund data (AUM)</h2>
+        <p>As of <strong id="fundsAsOf">—</strong></p>
+        <form id="uploadForm">
+          <input id="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+          <button id="checkBtn" class="btn" type="submit">Check file</button>
+        </form>
+        <div id="uploadPreview" class="preview" hidden></div>
+        <div class="row-gap">
+          <button id="commitBtn" class="btn btn-primary" type="button" hidden>Confirm upload</button>
+          <button id="rollbackBtn" class="btn" type="button" hidden>Roll back to previous</button>
+        </div>
+      </div>
+    </section>
+    <div id="offlineBanner" class="banner" role="status" hidden></div>
+    <div id="screener"></div>
+    <section class="card">
+      <h2>Recent activity</h2>
+      <ol id="auditList" class="audit"></ol>
+    </section>
+  </main>
+
+  <div id="backdrop" class="backdrop" hidden></div>
+  <aside id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>
+    <div class="panel-head">
+      <div><h2 id="panelTitle"></h2><p id="panelCategory" class="muted"></p></div>
+      <button id="panelClose" class="btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="panelReturns" class="stats"></div>
+    <div id="panelBody" class="fund-section"></div>
+  </aside>
+</body>
+</html>

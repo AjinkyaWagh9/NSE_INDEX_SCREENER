@@ -1,0 +1,60 @@
+# Exact pins for the web image's full dependency set (direct + transitive), taken from the
+# tested local environment. Used as: pip install -r requirements-web.txt -c constraints-web.txt
+#
+# Regenerate after changing requirements-web.txt (or to take upgrades), then re-run the tests:
+#   python3 -m pip install --dry-run --ignore-installed --report /tmp/r.json -r requirements-web.txt
+#   python3 -m pip freeze > /tmp/freeze.txt
+#   # keep only the freeze lines whose names appear in /tmp/r.json's "install" list
+# Then check every pin has a wheel for the image (python:3.12-slim on arm64):
+#   python3 -m pip download --only-binary=:all: --platform manylinux2014_aarch64 \
+#     --platform manylinux_2_28_aarch64 --python-version 3.12 --implementation cp \
+#     -d /tmp/wheels -r requirements-web.txt -c constraints-web.txt
+annotated-doc==0.0.4
+annotated-types==0.7.0
+anyio==4.12.1
+attrs==25.3.0
+autobahn==19.11.2
+Automat==25.4.16
+boto3==1.43.33
+botocore==1.43.33
+certifi==2026.7.22
+cffi==2.0.0
+charset-normalizer==3.4.3
+click==8.2.1
+constantly==23.10.4
+cryptography==48.0.0
+defusedxml==0.7.1
+et_xmlfile==2.0.0
+fastapi==0.136.1
+h11==0.16.0
+httptools==0.7.1
+hyperlink==21.0.0
+idna==3.7
+Incremental==24.11.0
+jmespath==1.1.0
+kiteconnect==5.2.0
+openpyxl==3.1.5
+packaging==25.0
+pycparser==3.0
+pydantic==2.12.5
+pydantic_core==2.41.5
+pyOpenSSL==26.2.0
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.2
+python-multipart==0.0.22
+PyYAML==6.0.3
+requests==2.34.2
+s3transfer==0.19.0
+service-identity==26.1.0
+six==1.17.0
+starlette==0.52.1
+Twisted==26.4.0
+txaio==25.12.2
+typing_extensions==4.15.0
+typing-inspection==0.4.2
+urllib3==2.7.0
+uvicorn==0.42.0
+uvloop==0.22.1
+watchfiles==1.1.1
+websockets==15.0.1
+zope.interface==8.5
