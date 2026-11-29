@@ -14,3 +14,4 @@ screener/nav_cache/
 .token_cache.json
 screener/.token_cache.json
 .devdata/
+.devdata-docker/

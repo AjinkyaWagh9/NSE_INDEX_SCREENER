@@ -1,0 +1,52 @@
+# Lives at /opt/indices/docker-compose.yml on the server. Values come from /opt/indices/.env.
+services:
+  app:
+    image: ${APP_IMAGE:?set APP_IMAGE in .env}
+    env_file: .env
+    environment:
+      ENV: prod
+      DATA_DIR: /data
+      SCREENER_DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    expose: ["8000"]
+    restart: unless-stopped
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:-ap-south-1}
+        awslogs-group: /indices/app
+        awslogs-create-group: "true"
+
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:-ap-south-1}
+        awslogs-group: /indices/caddy
+        awslogs-create-group: "true"
+
+volumes:
+  caddy_data:
+  caddy_config:
