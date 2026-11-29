@@ -1,6 +1,6 @@
 """Pure-ASGI guard for the fund upload: reject before Starlette spools a body to disk."""
 import asyncio
-from http.cookies import SimpleCookie
+from starlette.requests import cookie_parser
 
 from web.deps import SESSION_COOKIE
 
@@ -24,14 +24,9 @@ class UploadGuard:
         if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != UPLOAD_PATH:
             return await self.app(scope, receive, send)
         headers = {k.lower(): v for k, v in scope["headers"]}
-        jar = SimpleCookie()
-        try:
-            jar.load(headers.get(b"cookie", b"").decode("latin-1"))
-        except Exception:  # noqa: BLE001 - malformed cookie header means no session
-            pass
-        morsel = jar.get(SESSION_COOKIE)
+        sid = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(SESSION_COOKIE)
         auth = scope["app"].state.ctx.auth
-        session = await asyncio.to_thread(auth.get_session, morsel.value if morsel else None)
+        session = await asyncio.to_thread(auth.get_session, sid)
         if session is None:
             return await _send_json(send, 401, "Please sign in")
         try:
@@ -43,7 +38,6 @@ class UploadGuard:
 
         seen = 0
         too_big = False
-        responded = False
 
         async def guarded_receive():
             nonlocal seen, too_big
@@ -58,8 +52,7 @@ class UploadGuard:
             return message
 
         async def guarded_send(message):
-            nonlocal responded
-            if too_big or responded and message["type"] == "http.response.start":
+            if too_big:
                 return
             await send(message)
 

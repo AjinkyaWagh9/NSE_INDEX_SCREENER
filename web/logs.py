@@ -6,9 +6,18 @@ import re
 class RedactTokens(logging.Filter):
     _rx = re.compile(r"((?:access|request)_token['\"]?\s*[=:]\s*['\"]?)[A-Za-z0-9]+")
 
+    def _sub(self, text: str) -> str:
+        return self._rx.sub(r"\1***", text)
+
     def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and record.args:
+            # keep the tuple's shape: uvicorn's AccessFormatter unpacks exactly 5 args
+            if isinstance(record.msg, str):
+                record.msg = self._sub(record.msg)
+            record.args = tuple(self._sub(a) if isinstance(a, str) else a for a in record.args)
+            return True
         msg = record.getMessage()
-        redacted = self._rx.sub(r"\1***", msg)
+        redacted = self._sub(msg)
         if redacted != msg:
             record.msg, record.args = redacted, ()
         return True
