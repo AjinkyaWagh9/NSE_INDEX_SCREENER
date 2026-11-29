@@ -228,7 +228,6 @@ export function createScreener({ mount, onRowClick = null }) {
       stableTimer = setTimeout(() => { attempt = 0; }, 10000);
     };
     ws.onmessage = (ev) => {
-      attempt = 0;
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "quotes") {
