@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 from screener.core.db import BarStore
 from screener.core.service import ScreenerService
@@ -106,15 +107,107 @@ def test_unregister():
     assert b.client_count == 0
 
 
+class FlakyRows(Rows):
+    """Raises on the first build after start()."""
+
+    def __init__(self, ids):
+        super().__init__(ids)
+        self.fail = False
+
+    def __call__(self, ids=None):
+        if self.fail:
+            self.fail = False
+            raise RuntimeError("boom")
+        return super().__call__(ids)
+
+
+def test_failed_build_keeps_changed_ids():
+    rows = FlakyRows(["A", "B", "C"])
+    b = Broadcaster(rows, now_str=lambda: "t")
+    b.start(None)
+    c = b.register()
+    b.mark_changed(["A", "B"])
+    rows.fail = True
+    try:
+        b.flush()
+        raise AssertionError("expected failure")
+    except RuntimeError:
+        pass
+    assert drain(c) == []
+    assert b.flush() is True
+    (msg,) = drain(c)
+    assert [r["id"] for r in msg["rows"]] == ["A", "B"]
+
+
+def test_failed_build_keeps_full_flag():
+    rows = FlakyRows(["A", "B", "C"])
+    b = Broadcaster(rows, now_str=lambda: "t")
+    b.start(None)
+    c = b.register()
+    b.mark_all()
+    rows.fail = True
+    try:
+        b.flush()
+        raise AssertionError("expected failure")
+    except RuntimeError:
+        pass
+    assert b.flush() is True
+    (msg,) = drain(c)
+    assert len(msg["rows"]) == 3 and rows.calls[-1] is None
+
+
+def test_concurrent_mark_changed_loses_nothing():
+    universe = [f"S{i}" for i in range(4000)]
+    b = Broadcaster(Rows(universe), now_str=lambda: "t", queue_size=100000)
+    b.start(None)
+    c = b.register()
+
+    def work(n):
+        for i in range(n * 500, (n + 1) * 500):
+            b.mark_changed([universe[i]])
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads):
+        b.flush()
+    for t in threads:
+        t.join()
+    b.flush()
+    seen = {r["id"] for m in drain(c) for r in m["rows"]}
+    assert seen == set(universe)
+
+
+def test_publish_status_from_other_thread():
+    async def scenario():
+        b = Broadcaster(Rows(["A"]), now_str=lambda: "x")
+        b.start(asyncio.get_running_loop())
+        c = b.register()
+        t = threading.Thread(target=b.publish_status, args=("live", "Live"))
+        t.start()
+        t.join()
+        await asyncio.sleep(0.05)
+        return drain(c)
+    msgs = asyncio.run(scenario())
+    assert len(msgs) == 1 and msgs[0]["type"] == "status" and msgs[0]["state"] == "live"
+
+
+PUBLIC_KEYS = {"id", "name", "tab", "category", "source", "as_of", "live", "latest", "note", "returns"}
+
+
 def test_public_rows_hide_funds(universe, tmp_path):
-    service = ScreenerService(universe, BarStore(tmp_path / "bars.db"))
-    rows = make_row_builder(service)(None)
-    assert len(rows) == 130
-    assert all("etfs" not in r and "index_funds" not in r for r in rows)
-    amfi = [i for i in universe if i.source == "amfi"]
-    by_id = {r["id"]: r for r in rows}
-    for info in amfi:
-        assert by_id[info.id]["note"].startswith("Tracking-fund NAV")
-        assert info.nav_fund_name not in by_id[info.id]["note"]
-    one = make_row_builder(service)(["NIFTY 50"])
-    assert [r["id"] for r in one] == ["NIFTY 50"]
+    store = BarStore(tmp_path / "bars.db")
+    try:
+        service = ScreenerService(universe, store)
+        rows = make_row_builder(service)(None)
+        assert len(rows) == 130
+        assert all(set(r) == PUBLIC_KEYS for r in rows)
+        amfi = [i for i in universe if i.source == "amfi"]
+        by_id = {r["id"]: r for r in rows}
+        for info in amfi:
+            assert by_id[info.id]["note"].startswith("Tracking-fund NAV")
+            assert info.nav_fund_name not in by_id[info.id]["note"]
+        one = make_row_builder(service)(["NIFTY 50"])
+        assert [r["id"] for r in one] == ["NIFTY 50"]
+    finally:
+        store.close()

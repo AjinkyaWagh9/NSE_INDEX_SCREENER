@@ -35,7 +35,7 @@ class Broadcaster:
         self._pos: dict[str, int] = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.updated_at = "—"
-        self._state, self._message = "offline", "Not connected"
+        self._status_pair = ("offline", "Not connected")  # (state, message), replaced atomically
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop]) -> None:
         self._loop = loop
@@ -55,16 +55,20 @@ class Broadcaster:
             self._full = True
 
     def publish_status(self, state: str, message: str) -> None:
-        self._state, self._message = state, message
+        self._status_pair = (state, message)
         msg = self.status
         loop = self._loop
         if loop is not None and not loop.is_closed():
-            loop.call_soon_threadsafe(self._enqueue_all, msg)
+            try:
+                loop.call_soon_threadsafe(self._enqueue_all, msg)
+            except RuntimeError:  # loop closed in the meantime
+                pass
 
     # ---------- readers ----------
     @property
     def status(self) -> dict:
-        return {"type": "status", "state": self._state, "message": self._message, "updated_at": self.updated_at}
+        state, message = self._status_pair
+        return {"type": "status", "state": state, "message": message, "updated_at": self.updated_at}
 
     def snapshot(self) -> list[dict]:
         return self._snapshot
@@ -86,19 +90,24 @@ class Broadcaster:
         with self._lock:
             ids, full = self._pending, self._full
             self._pending, self._full = set(), False
+        if not full and not ids:
+            return False
+        try:
+            changed = self._build_rows(None if full else sorted(ids))
+        except Exception:
+            with self._lock:  # keep the changes for the next flush
+                self._pending |= ids
+                self._full = self._full or full
+            raise
         if full:
-            changed = self._build_rows(None)
             self._set_snapshot(changed)
-        elif ids:
-            changed = self._build_rows(sorted(ids))
+        else:
             snap = list(self._snapshot)
             for r in changed:
                 i = self._pos.get(r["id"])
                 if i is not None:
                     snap[i] = r
             self._snapshot = snap
-        else:
-            return False
         self.updated_at = self._now_str()
         self._enqueue_all({"type": "quotes", "rows": changed, "updated_at": self.updated_at,
                            "ts": self._clock()})
@@ -112,6 +121,7 @@ class Broadcaster:
                 self._drop(c)
 
     def _drop(self, c: Client) -> None:
+        log.info("Dropped slow WebSocket client (queue full)")
         self._clients.discard(c)
         c.dropped = True
         while not c.queue.empty():
