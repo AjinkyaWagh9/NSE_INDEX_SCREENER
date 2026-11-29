@@ -23,6 +23,8 @@ services:
         awslogs-region: ${AWS_REGION:-ap-south-1}
         awslogs-group: /indices/app
         awslogs-create-group: "true"
+        mode: non-blocking
+        max-buffer-size: 4m
 
   caddy:
     image: caddy:2.8.4
@@ -46,6 +48,8 @@ services:
         awslogs-region: ${AWS_REGION:-ap-south-1}
         awslogs-group: /indices/caddy
         awslogs-create-group: "true"
+        mode: non-blocking
+        max-buffer-size: 4m
 
 volumes:
   caddy_data:

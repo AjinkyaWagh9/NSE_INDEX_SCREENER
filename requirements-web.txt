@@ -2,7 +2,6 @@ fastapi>=0.110,<1
 uvicorn[standard]>=0.29
 websockets>=12.0
 kiteconnect>=5.0
-pandas>=2.0
 requests>=2.31
 openpyxl>=3.1
 cryptography>=42
