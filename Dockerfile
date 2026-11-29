@@ -27,4 +27,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --start-interval=2s -
   CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).status == 200 else 1)"
 
 CMD ["uvicorn", "web.server:app", "--host", "0.0.0.0", "--port", "8000", \
-     "--proxy-headers", "--forwarded-allow-ips=*", "--ws-ping-interval", "20", "--ws-ping-timeout", "20"]
+     "--proxy-headers", "--forwarded-allow-ips=*", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", \
+     "--ws-max-size", "4096"]

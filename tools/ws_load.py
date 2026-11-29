@@ -1,7 +1,7 @@
 """Open many viewer WebSockets against a running app and report update delay.
 
     ulimit -n 4096
-    FAKE_FEED=1 DATA_DIR=./.devdata python3 -m uvicorn web.server:app --port 8000   # other shell
+    FAKE_FEED=1 DATA_DIR=./.devdata python3 -m uvicorn web.server:app --port 8000 --ws-max-size 4096   # other shell
     python3 tools/ws_load.py --url ws://localhost:8000/ws --clients 1000 --seconds 60
 
 Pass criteria (spec): p95 delay < 1.0 s, no clients dropped. Watch CPU/RSS with `top` or `docker stats`.

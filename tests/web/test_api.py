@@ -71,6 +71,17 @@ def test_websocket_sends_status(env):
         assert env.ctx.broadcaster.client_count == 1
 
 
+def test_websocket_rejected_when_at_client_cap(env, monkeypatch):
+    monkeypatch.setattr("web.routes_public.MAX_WS_CLIENTS", 1)
+    with env.client.websocket_connect("/ws") as first:
+        assert first.receive_json()["type"] == "status"
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with env.client.websocket_connect("/ws") as second:
+                second.receive_json()
+        assert exc.value.code == 1013
+        assert env.ctx.broadcaster.client_count == 1
+
+
 # ---------- auth ----------
 ADMIN_ENDPOINTS = [
     ("get", "/api/admin/me"), ("get", "/api/admin/status"), ("get", "/api/admin/funds"),

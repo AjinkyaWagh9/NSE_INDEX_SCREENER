@@ -10,6 +10,7 @@ from web.deps import get_ctx
 
 STATIC = Path(__file__).resolve().parent / "static"
 router = APIRouter()
+MAX_WS_CLIENTS = 3000  # hard cap on viewer sockets; uvicorn --ws-max-size bounds each inbound frame
 
 
 @router.get("/", include_in_schema=False)
@@ -38,8 +39,11 @@ async def ws_endpoint(ws: WebSocket):
     if ctx.settings.is_prod and ws.headers.get("origin") != ctx.settings.public_origin:
         await ws.close(code=1008)
         return
-    await ws.accept()
     bc = ctx.broadcaster
+    if bc.client_count >= MAX_WS_CLIENTS:
+        await ws.close(code=1013)  # try again later
+        return
+    await ws.accept()
     client = bc.register()
 
     async def pump():
@@ -57,7 +61,7 @@ async def ws_endpoint(ws: WebSocket):
     async def receive():
         try:
             while True:
-                await ws.receive_text()
+                await ws.receive_text()  # inbound text is ignored; only disconnects matter
         except (WebSocketDisconnect, RuntimeError):
             return
 

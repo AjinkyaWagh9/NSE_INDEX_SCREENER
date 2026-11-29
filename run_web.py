@@ -15,4 +15,4 @@ if __name__ == "__main__":
     print("  Local URL:   http://localhost:8000")
     print("  Network URL: http://0.0.0.0:8000")
     print("=======================================================\n")
-    uvicorn.run("web.server:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("web.server:app", host="0.0.0.0", port=8000, reload=False, ws_max_size=4096)
