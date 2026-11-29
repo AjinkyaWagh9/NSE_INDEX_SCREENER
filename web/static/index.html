@@ -255,7 +255,7 @@
       </p>
       
       <div class="space-y-3.5 pt-2">
-        <a id="openZerodhaBtn" href="https://kite.zerodha.com/connect/login?api_key=ah29bpv4txe372nr&v=3" class="w-full py-3 bg-sky-500 hover:bg-sky-400 text-white font-semibold rounded-lg text-sm transition flex items-center justify-center gap-2 no-underline cursor-pointer">
+        <a id="openZerodhaBtn" href="#" class="w-full py-3 bg-sky-500 hover:bg-sky-400 text-white font-semibold rounded-lg text-sm transition flex items-center justify-center gap-2 no-underline cursor-pointer">
           <span>Log in with Zerodha</span>
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
         </a>
@@ -533,11 +533,28 @@
     document.getElementById("adminBtn").addEventListener("click", () => adminModal.classList.remove("hidden"));
     document.getElementById("closeModal").addEventListener("click", () => adminModal.classList.add("hidden"));
 
-    // Pre-populate login URL on load
-    fetch("/api/auth/login-url")
-      .then(r => r.json())
-      .then(d => { if (d.url) document.getElementById("openZerodhaBtn").href = d.url; })
-      .catch(() => {});
+    // Login button always uses the server's configured API key (no hardcoded fallback)
+    const openZerodhaBtn = document.getElementById("openZerodhaBtn");
+    async function fetchLoginUrl() {
+      const r = await fetch("/api/auth/login-url");
+      const d = await r.json();
+      if (!r.ok || !d.url) throw new Error(d.detail || "Login URL unavailable");
+      return d.url;
+    }
+    fetchLoginUrl().then(url => { openZerodhaBtn.href = url; }).catch(() => {});
+    openZerodhaBtn.addEventListener("click", async (e) => {
+      if (openZerodhaBtn.getAttribute("href") !== "#") return; // URL already loaded
+      e.preventDefault();
+      const feedback = document.getElementById("modalFeedback");
+      feedback.className = "text-sm text-center text-slate-400 block";
+      feedback.textContent = "Preparing Zerodha login…";
+      try {
+        window.location.href = await fetchLoginUrl();
+      } catch (err) {
+        feedback.className = "text-sm text-center text-rose-500 block";
+        feedback.textContent = "Could not get login link (server may be waking up). Try again in a few seconds.";
+      }
+    });
 
     async function connectWithToken(token) {
       const feedback = document.getElementById("modalFeedback");
