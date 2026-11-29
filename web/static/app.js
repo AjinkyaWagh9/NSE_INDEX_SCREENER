@@ -119,8 +119,11 @@ export function createScreener({ mount, onRowClick = null }) {
     }).sort((a, b) => {
       const va = sortValue(a, state.sortCol);
       const vb = sortValue(b, state.sortCol);
-      if (va === null || va === undefined) return 1;
-      if (vb === null || vb === undefined) return -1;
+      const na = va === null || va === undefined;
+      const nb = vb === null || vb === undefined;
+      if (na && nb) return 0;
+      if (na) return 1;
+      if (nb) return -1;
       if (typeof va === "string") return state.sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
       return state.sortAsc ? va - vb : vb - va;
     });
@@ -184,27 +187,48 @@ export function createScreener({ mount, onRowClick = null }) {
   }
 
   let loaded = false;
+  let retryTimer = null;
   async function load() {
-    const [rowsRes, statusRes] = await Promise.all([fetch("/api/rows"), fetch("/api/status")]);
-    if (!rowsRes.ok || !statusRes.ok) throw new Error("load failed");
-    state.rows = await rowsRes.json();
-    state.byId = new Map(state.rows.map((r) => [r.id, r]));
-    const s = await statusRes.json();
-    setStatus(s.state, s.message, s.updated_at);
+    const [rowsRes, statusRes] = await Promise.all([
+      fetch("/api/rows"),
+      fetch("/api/status").catch(() => null),
+    ]);
+    if (!rowsRes.ok) throw new Error("load failed");
+    const rows = await rowsRes.json();
+    if (!Array.isArray(rows)) throw new Error("load failed");
+    let s = null;
+    if (statusRes && statusRes.ok) {
+      try { s = await statusRes.json(); } catch { s = null; }
+    }
+    state.rows = rows;
+    state.byId = new Map(rows.map((r) => [r.id, r]));
+    if (s) setStatus(s.state, s.message, s.updated_at);
     render();
     loaded = true;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     for (const r of state.rows) for (const fn of listeners) fn(r);
+  }
+
+  // Run load(); on failure keep retrying every 5 s (one pending timer at most) until it succeeds.
+  function tryLoad() {
+    return load().catch(() => {
+      if (!loaded) setStatus("error", "Could not load data - retrying");
+      if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; tryLoad(); }, 5000);
+    });
   }
 
   let attempt = 0;
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    let stableTimer = null;
     ws.onopen = () => {
-      if (!loaded || attempt > 0) load().catch(() => {});
-      attempt = 0;
+      if (!loaded || attempt > 0) tryLoad();
+      // Only treat the connection as healthy once it has stayed open for a while.
+      stableTimer = setTimeout(() => { attempt = 0; }, 10000);
     };
     ws.onmessage = (ev) => {
+      attempt = 0;
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "quotes") {
@@ -218,6 +242,7 @@ export function createScreener({ mount, onRowClick = null }) {
       }
     };
     ws.onclose = () => {
+      if (stableTimer) { clearTimeout(stableTimer); stableTimer = null; }
       attempt += 1;
       const base = Math.min(30000, 1000 * 2 ** Math.min(attempt - 1, 5));
       setStatus("reconnecting", "Reconnecting…");
@@ -226,7 +251,7 @@ export function createScreener({ mount, onRowClick = null }) {
   }
 
   render();
-  load().catch(() => setStatus("error", "Could not load data - retrying")).finally(connect);
+  tryLoad().finally(connect);
   return {
     getRow: (id) => state.byId.get(id),
     onUpdate: (fn) => { listeners.push(fn); },
