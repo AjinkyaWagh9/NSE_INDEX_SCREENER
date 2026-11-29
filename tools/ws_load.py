@@ -17,9 +17,9 @@ import time
 import websockets
 
 
-async def viewer(idx: int, url: str, stats: dict, stop: asyncio.Event) -> None:
+async def viewer(idx: int, url: str, stats: dict, stop: asyncio.Event, origin=None) -> None:
     try:
-        async with websockets.connect(url, open_timeout=30, max_size=2 ** 22) as ws:
+        async with websockets.connect(url, open_timeout=30, max_size=2 ** 22, origin=origin) as ws:
             stats["connected"] += 1
             while not stop.is_set():
                 try:
@@ -39,13 +39,13 @@ async def viewer(idx: int, url: str, stats: dict, stop: asyncio.Event) -> None:
         stats["failed"] += 1
 
 
-async def main(url: str, clients: int, seconds: float, ramp: float) -> int:
+async def main(url: str, clients: int, seconds: float, ramp: float, origin=None) -> int:
     stats = {"connected": 0, "closed": 0, "dropped_slow": 0, "failed": 0, "delays": [],
              "per_client": [0] * clients}
     stop = asyncio.Event()
     tasks = []
     for i in range(clients):
-        tasks.append(asyncio.create_task(viewer(i, url, stats, stop)))
+        tasks.append(asyncio.create_task(viewer(i, url, stats, stop, origin)))
         await asyncio.sleep(ramp / clients)
     await asyncio.sleep(seconds)
     stop.set()
@@ -82,5 +82,6 @@ if __name__ == "__main__":
     ap.add_argument("--clients", type=int, default=1000)
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--ramp", type=float, default=20, help="seconds to open all clients")
+    ap.add_argument("--origin", help="Origin header; required against ENV=prod (e.g. https://indices.example.com)")
     a = ap.parse_args()
-    raise SystemExit(asyncio.run(main(a.url, a.clients, a.seconds, a.ramp)))
+    raise SystemExit(asyncio.run(main(a.url, a.clients, a.seconds, a.ramp, a.origin)))

@@ -127,7 +127,7 @@ jobs:
         run: |
           test -n "$PUBLIC_URL" || { echo "Repository variable PUBLIC_URL is not set"; exit 1; }
           for i in $(seq 1 20); do
-            curl -fsS "$PUBLIC_URL/healthz" && exit 0
+            curl -fsS "${PUBLIC_URL%/}/healthz" && exit 0
             sleep 6
           done
           exit 1
