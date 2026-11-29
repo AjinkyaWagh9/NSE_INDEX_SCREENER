@@ -1,0 +1,125 @@
+name: ci-deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+# Serialize runs per ref; deploy.sh on the server also takes flock -n and rejects overlaps.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: >
+          python -m pytest -q -m "not live"
+          --ignore=tests/screener/test_app_smoke.py
+          --ignore=tests/screener/test_table_model.py
+
+  image-build:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: indices:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container smoke test
+        run: |
+          docker run -d --name smoke -p 8000:8000 \
+            -e ENV=dev -e FAKE_FEED=1 \
+            --read-only --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001 \
+            indices:ci
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS localhost:8000/healthz >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          test "$ok" = 1 || { echo "healthz never came up"; exit 1; }
+          live=0
+          for i in $(seq 1 30); do
+            if curl -fsS localhost:8000/api/status | grep -Eq '"state": ?"live"'; then live=1; break; fi
+            sleep 2
+          done
+          test "$live" = 1 || { echo "/api/status never reported live"; curl -sS localhost:8000/api/status || true; exit 1; }
+          # Production config validation: no env at all must refuse to start.
+          set +e
+          OUT=$(docker run --rm indices:ci 2>&1)
+          RC=$?
+          set -e
+          echo "$OUT"
+          test "$RC" -ne 0 || { echo "expected non-zero exit with no env"; exit 1; }
+          echo "$OUT" | grep -q "Missing required settings" || { echo "missing-settings message not found"; exit 1; }
+      - name: Dump container logs
+        if: failure()
+        run: docker logs smoke || true
+
+  deploy:
+    needs: [test, image-build]
+    if: github.event_name == 'push' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    env:
+      AWS_REGION: ap-south-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Deploy on EC2 via SSM
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          CMD_ID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy ${GITHUB_SHA::7}" \
+            --parameters "commands=[\"/opt/indices/deploy.sh $IMAGE $REGISTRY\"]" \
+            --query Command.CommandId --output text)
+          for i in $(seq 1 60); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Pending|InProgress|Delayed) sleep 10 ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          test "$STATUS" = "Success"
+      - name: Check public health
+        run: |
+          for i in $(seq 1 20); do
+            curl -fsS "${{ vars.PUBLIC_URL }}/healthz" && exit 0
+            sleep 6
+          done
+          exit 1
