@@ -66,6 +66,11 @@ function showLogin(message = "") {
   clearInterval(statusTimer);
   statusTimer = null;
   closePanel();
+  pendingUpload = null;
+  $("commitBtn").hidden = true;
+  $("uploadPreview").hidden = true;
+  $("fileInput").value = "";
+  $("notice").hidden = true;
   $("adminView").hidden = true;
   $("logoutBtn").hidden = true;
   $("loginView").hidden = false;
@@ -82,8 +87,16 @@ async function showAdmin(username) {
     screener = createScreener({ mount: $("screener"), onRowClick: openPanel });
     screener.onUpdate((row) => { if (row.id === panelId) fillPanelReturns(row); });
   }
-  await Promise.all([refreshStatus(), loadFunds(), loadAudit()]);
-  if (!statusTimer) statusTimer = setInterval(() => refreshStatus().catch(() => {}), 15000);
+  if (!statusTimer) {
+    statusTimer = setInterval(() => refreshStatus().catch((e) => {
+      if (e instanceof ApiError && e.status === 401) showLogin("Your session ended. Please sign in again.");
+    }), 15000);
+  }
+  try {
+    await Promise.all([refreshStatus(), loadFunds(), loadAudit()]);
+  } catch (e) {
+    handleError(e);
+  }
 }
 
 $("loginForm").addEventListener("submit", async (e) => {
@@ -97,6 +110,7 @@ $("loginForm").addEventListener("submit", async (e) => {
     });
     csrf = data.csrf;
     $("loginPass").value = "";
+    btn.disabled = false;
     await showAdmin(data.username);
   } catch (err) {
     $("loginError").textContent = err.message;
@@ -181,6 +195,12 @@ function renderPreview(title, items, isError) {
   box.hidden = false;
 }
 
+$("fileInput").addEventListener("change", () => {
+  pendingUpload = null;
+  $("commitBtn").hidden = true;
+  $("uploadPreview").hidden = true;
+});
+
 $("uploadForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const file = $("fileInput").files[0];
@@ -206,16 +226,21 @@ $("uploadForm").addEventListener("submit", async (e) => {
 
 $("commitBtn").addEventListener("click", async () => {
   if (!pendingUpload) return;
+  const uploadId = pendingUpload;
+  pendingUpload = null;
+  $("commitBtn").disabled = true;
   try {
-    const r = await api("/api/admin/funds/commit", { method: "POST", json: { upload_id: pendingUpload } });
-    pendingUpload = null;
+    const r = await api("/api/admin/funds/commit", { method: "POST", json: { upload_id: uploadId } });
     $("commitBtn").hidden = true;
     $("uploadPreview").hidden = true;
     $("fileInput").value = "";
     notice(`Fund data updated (as of ${r.as_of}).`);
     await Promise.all([loadFunds(), refreshStatus(), loadAudit()]);
   } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401) && !$("commitBtn").hidden) pendingUpload = uploadId;
     handleError(err);
+  } finally {
+    $("commitBtn").disabled = false;
   }
 });
 
@@ -272,9 +297,12 @@ function closePanel() {
   if (panelId === null) return;
   $("panel").hidden = true;
   $("backdrop").hidden = true;
+  const id = panelId;
   panelId = null;
-  if (panelTrigger && document.contains(panelTrigger)) panelTrigger.focus();
+  let target = panelTrigger;
+  if (!target || !document.contains(target)) target = document.querySelector('tr[data-id="' + CSS.escape(id) + '"]');
   panelTrigger = null;
+  if (target) target.focus();
 }
 
 $("panelClose").addEventListener("click", closePanel);
