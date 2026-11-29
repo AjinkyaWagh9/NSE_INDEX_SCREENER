@@ -3,9 +3,10 @@
 Region: **ap-south-1 (Mumbai)**. Replace `indices.example.com` with your subdomain everywhere.
 
 > **STOP: do this before merging this branch to `main`.**
-> Render auto-deploys `main`, and the new Dockerfile defaults to `ENV=prod` and does not use Render's `$PORT`,
-> so Render builds will start failing the moment this branch lands. First, in the Render dashboard, **suspend the
-> service** (Settings -> Suspend Service) or turn **Auto-Deploy off** (Settings -> Build & Deploy). See section 6.
+> Render auto-deploys `main`. This branch deletes `render.yaml` and `Procfile`, but Render keeps its saved build and
+> start settings, so without suspension it would build the new code and either serve it publicly in **dev mode**
+> (its own start command, no `ENV=prod`: open `/docs`, no origin check, insecure defaults) or fail to start. Either
+> way, in the Render dashboard **suspend the service** (Settings -> Suspend Service) **before merging**. See section 6.
 
 ## 0. Find where your domain's DNS lives (2 minutes)
 ```bash
@@ -54,7 +55,7 @@ dig NS example.com +short
    mkdir -p /opt/indices/data && chown 10001:10001 /opt/indices/data
    ```
    Tag it `Name=indices-web`.
-   **Post-launch check:** wait about 3 minutes, connect with Session Manager (see section 3, step 1) and run
+   **Post-launch check:** wait about 3 minutes, connect with Session Manager (see section 3, step 4) and run
    `docker version` (Server Engine must be **25 or newer**), `docker compose version` and `aws --version`.
    If any is missing, check `/var/log/cloud-init-output.log`.
 6. **Elastic IP:** EC2 -> Elastic IPs -> Allocate -> Associate with `indices-web`.
@@ -157,14 +158,18 @@ If not connected by 09:20 IST on a weekday, an alert email is sent.
 - **Roll back app version** (not possible right after the very first deploy): `/opt/indices/deploy.sh "$(cat /opt/indices/.previous_image)" <registry>`
   (`<registry>` is `<account-id>.dkr.ecr.ap-south-1.amazonaws.com`).
 - **Reset an admin password:** `docker compose exec app python -m web.manage reset-password <name>`.
+- **Admin locked out:** 5 wrong passwords lock that admin for 15 minutes. Wait it out, or run
+  `web.manage reset-password <name>` (above), which also clears the lock.
 - **Restore data:** stop the stack, create a volume from the latest DLM snapshot, swap it in, start the stack.
 - **Rotate TOKEN_ENC_KEY:** change it in `.env`, `docker compose up -d`; the stored token can't be decrypted, so the admin logs in to Zerodha once.
-- **Load test before go-live:** see `tools/ws_load.py`.
+- **Load test before go-live:** run `tools/ws_load.py` against the real host (e.g.
+  `python3 tools/ws_load.py --url wss://indices.example.com/ws --origin https://indices.example.com --clients 1000
+  --seconds 60`, run during market hours with Zerodha connected, from the server or a clock-synced machine) and check it prints PASS.
 
 ## 6. Cut-over from Render
-**Before merging this branch to `main`:** suspend the Render service or turn off its auto-deploy (see the box at the top).
-Render auto-deploys `main`, and the new Dockerfile defaults to `ENV=prod` without Render's `$PORT`, so Render would
-start failing.
+**Before merging this branch to `main`: suspend the Render service** (see the box at the top). Render auto-deploys
+`main` from its saved settings, not from `render.yaml` (this branch deletes `render.yaml` and `Procfile`), so an
+unsuspended service would build the new code and serve it publicly in dev mode, or fail to start.
 
 After AWS is live and verified (the site loads over HTTPS, `/healthz` is OK, the admin has connected Zerodha): delete
-the Render service, then remove `render.yaml` and `Procfile` from the repo.
+the Render service.
