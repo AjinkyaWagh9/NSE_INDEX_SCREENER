@@ -58,10 +58,11 @@ dig NS example.com +short
    `docker version` (Server Engine must be **25 or newer**), `docker compose version` and `aws --version`.
    If any is missing, check `/var/log/cloud-init-output.log`.
 6. **Elastic IP:** EC2 -> Elastic IPs -> Allocate -> Associate with `indices-web`.
-7. **Backups:** EC2 -> Lifecycle Manager -> Create EBS snapshot policy -> target tag `Name=indices-web` volumes ->
+7. **Backups:** EC2 -> Lifecycle Manager -> Create EBS snapshot policy -> target resource type **Instance**, target tag `Name=indices-web` ->
    every 24 h at 21:30 UTC (03:00 IST) -> retain 7.
-8. **Alarms (CloudWatch -> Alarms -> Create):** `CPUUtilization > 80` for 10 min; `StatusCheckFailed >= 1` for 2 min
-   (action: also "Recover this instance"); both notify `indices-alerts`.
+8. **Alarms (CloudWatch -> Alarms -> Create):** `CPUUtilization > 80` for 10 min; `StatusCheckFailed_System >= 1` for 2 min
+   (action: "Recover this instance"); `StatusCheckFailed_Instance >= 1` for 3 min (action: "Reboot this instance");
+   all notify `indices-alerts`.
    Disk: open a Session Manager shell, download
    `https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/arm64/latest/amazon-cloudwatch-agent.deb`, install it with
    `sudo dpkg -i amazon-cloudwatch-agent.deb`, and start it with this config at `/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json`:
@@ -77,7 +78,13 @@ dig NS example.com +short
 1. IAM -> Identity providers -> Add -> OpenID Connect -> URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
 2. IAM -> Roles -> Create -> Web identity -> that provider -> audience `sts.amazonaws.com` -> trust policy condition:
    ```json
-   "StringLike": {"token.actions.githubusercontent.com:sub": "repo:AjinkyaWagh9/NSE_INDEX_SCREENER:ref:refs/heads/main"}
+   {"Version": "2012-10-17", "Statement": [{
+     "Effect": "Allow",
+     "Principal": {"Federated": "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"},
+     "Action": "sts:AssumeRoleWithWebIdentity",
+     "Condition": {
+       "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
+       "StringLike": {"token.actions.githubusercontent.com:sub": "repo:AjinkyaWagh9/NSE_INDEX_SCREENER:ref:refs/heads/main"}}}]}
    ```
    Permissions (inline):
    ```json
@@ -98,23 +105,42 @@ dig NS example.com +short
    The deploy job is skipped until `AWS_DEPLOY_ROLE_ARN` is set. Tests and the image smoke build always run.
 
 ## 3. First deploy
-1. Connect: EC2 -> instance -> Connect -> **Session Manager**. Then `sudo -i`.
-2. Put these four files in `/opt/indices/`: `docker-compose.yml`, `Caddyfile`, `deploy.sh` (all from the repo's `deploy/` folder)
-   and `.env`. Paste each with `cat > file <<'EOF' ... EOF`, then `chmod +x /opt/indices/deploy.sh`.
-   - `.env` comes from `deploy/env.example`; `chmod 600 /opt/indices/.env`. `deploy.sh` reads `AWS_REGION` from it and
-     rewrites `APP_IMAGE=` on each deploy.
-   - For `TOKEN_ENC_KEY`, after the first image exists: `docker run --rm <image> python -m web.manage gen-key`.
+1. **Create the Kite app:** Kite developer console -> create/open your app -> **Redirect URL** =
+   `https://indices.example.com/admin/kite/callback`. Copy the **API key** and **API secret**.
+2. **Generate the token encryption key** (on your own computer, no image needed):
+   `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+   (if `cryptography` is not installed: `openssl rand -base64 32 | tr '+/' '-_'`). It must be 44 characters,
+   urlsafe base64. Store it somewhere safe: changing it later forces a Zerodha re-login.
+3. **Decide every `.env` value** (names match `deploy/env.example`):
+
+   | Name | Value |
+   |---|---|
+   | `SITE_HOST` | `indices.example.com` |
+   | `PUBLIC_ORIGIN` | `https://indices.example.com` |
+   | `AWS_REGION` | `ap-south-1` |
+   | `KITE_API_KEY` | from step 1 |
+   | `KITE_API_SECRET` | from step 1 |
+   | `KITE_ALLOWED_USER_IDS` | your Zerodha client ID, e.g. `AB1234` (comma separated for several) |
+   | `TOKEN_ENC_KEY` | from step 2 |
+   | `ALERT_SNS_TOPIC_ARN` | the topic ARN from section 1, step 2 |
+   | `APP_IMAGE` | leave the placeholder; `deploy.sh` fills it in |
+4. **Copy files to the server:** Session Manager (EC2 -> instance -> Connect), then `sudo -i`. Put these four files in
+   `/opt/indices/`: `docker-compose.yml`, `Caddyfile`, `deploy.sh` (from the repo's `deploy/` folder) and `.env`
+   (from `deploy/env.example` with the values above). Paste each with `cat > file <<'EOF' ... EOF`, then
+   `chmod +x /opt/indices/deploy.sh` and `chmod 600 /opt/indices/.env`.
    - You do **not** need `constraints-web.txt` on the server; it is baked into the image at build time.
-   - `deploy.sh` takes a lock (`/opt/indices/.deploy.lock`) so two deploys cannot overlap, and it rolls back to the
-     previous image automatically if the new one is not healthy within about 2 minutes. After a successful deploy the
-     previous image is saved in `/opt/indices/.previous_image` for manual rollback (section 5).
-3. Verify the data directory: `ls -ld /opt/indices/data` must show owner `10001`. The app runs as uid 10001 and must
-   own its data dir, otherwise it cannot write its database. (User data already did this; fix with
-   `chown 10001:10001 /opt/indices/data` if not.)
-4. Kite developer console -> your app -> **Redirect URL** = `https://indices.example.com/admin/kite/callback`.
-5. Push to `main` (or re-run the workflow). The deploy job builds, pushes and runs `deploy.sh`.
-6. Create the admin: `cd /opt/indices && docker compose exec app python -m web.manage create-admin <name>`.
-7. Open `https://indices.example.com/admin`, sign in, click **Connect Zerodha**.
+   - `deploy.sh` reads `AWS_REGION` from `.env`, rewrites `APP_IMAGE=` on each deploy, takes a lock
+     (`/opt/indices/.deploy.lock`) so two deploys cannot overlap, and rolls back automatically if the new image is not
+     healthy within about 2 minutes. The arm64 image is not smoke-tested in CI (only amd64 is); this health-gated
+     rollback is what protects it.
+   - After a successful deploy the previous image is saved in `/opt/indices/.previous_image` for manual rollback
+     (section 5). Right after the very first deploy it holds only the placeholder, so manual rollback is not possible then.
+   - Verify the data directory: `ls -ld /opt/indices/data` must show owner `10001`. The app runs as uid 10001 and must
+     own its data dir, otherwise it cannot write its database. (User data already did this; fix with
+     `chown 10001:10001 /opt/indices/data` if not.)
+5. **Deploy:** push to `main` (or re-run the workflow). The deploy job builds, pushes and runs `deploy.sh`.
+6. **Create the admin:** `cd /opt/indices && docker compose exec app python -m web.manage create-admin <name>`.
+7. **Sign in and connect:** open `https://indices.example.com/admin`, sign in, click **Connect Zerodha**.
 
 ### Expected behaviour during deploys
 There is a single server, so a deploy swaps the container in place. Viewers see "Reconnecting..." for roughly
@@ -128,7 +154,7 @@ If not connected by 09:20 IST on a weekday, an alert email is sent.
 ## 5. Operations
 - **Logs:** CloudWatch -> Log groups -> `/indices/app`, `/indices/caddy`.
 - **Restart:** `cd /opt/indices && docker compose restart app` (live feed reconnects from the stored token).
-- **Roll back app version:** `/opt/indices/deploy.sh "$(cat /opt/indices/.previous_image)" <registry>`
+- **Roll back app version** (not possible right after the very first deploy): `/opt/indices/deploy.sh "$(cat /opt/indices/.previous_image)" <registry>`
   (`<registry>` is `<account-id>.dkr.ecr.ap-south-1.amazonaws.com`).
 - **Reset an admin password:** `docker compose exec app python -m web.manage reset-password <name>`.
 - **Restore data:** stop the stack, create a volume from the latest DLM snapshot, swap it in, start the stack.

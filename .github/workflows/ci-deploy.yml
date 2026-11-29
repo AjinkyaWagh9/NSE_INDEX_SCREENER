@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 # Serialize runs per ref; deploy.sh on the server also takes flock -n and rejects overlaps.
 concurrency:
@@ -29,6 +28,8 @@ jobs:
           --ignore=tests/screener/test_app_smoke.py
           --ignore=tests/screener/test_table_model.py
 
+  # Only the amd64 image is smoke-tested here; the arm64 image that ships is protected by
+  # deploy.sh's health-gated rollback on the server.
   image-build:
     needs: test
     runs-on: ubuntu-24.04
@@ -42,12 +43,13 @@ jobs:
           push: false
           load: true
           tags: indices:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
       - name: Container smoke test
         run: |
           docker run -d --name smoke -p 8000:8000 \
             -e ENV=dev -e FAKE_FEED=1 \
+            --cap-drop ALL --security-opt no-new-privileges \
             --read-only --tmpfs /tmp --tmpfs /data:uid=10001,gid=10001 \
             indices:ci
           ok=0
@@ -78,6 +80,9 @@ jobs:
     needs: [test, image-build]
     if: github.event_name == 'push' && vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     env:
       AWS_REGION: ap-south-1
     steps:
@@ -96,8 +101,8 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,scope=arm64,mode=max
       - name: Deploy on EC2 via SSM
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
@@ -117,9 +122,12 @@ jobs:
             --query '[StandardOutputContent,StandardErrorContent]' --output text
           test "$STATUS" = "Success"
       - name: Check public health
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: |
+          test -n "$PUBLIC_URL" || { echo "Repository variable PUBLIC_URL is not set"; exit 1; }
           for i in $(seq 1 20); do
-            curl -fsS "${{ vars.PUBLIC_URL }}/healthz" && exit 0
+            curl -fsS "$PUBLIC_URL/healthz" && exit 0
             sleep 6
           done
           exit 1
