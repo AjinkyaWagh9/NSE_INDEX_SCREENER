@@ -1,6 +1,7 @@
 """Background schedule (IST), run every 30 s by one asyncio task. Each job catches its own errors."""
 import asyncio
 import logging
+import threading
 from datetime import datetime, time as dtime, timedelta
 from typing import Callable, Optional
 
@@ -16,6 +17,8 @@ RESTORE_EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(hours=1)
 AMFI_RETRY_EVERY = timedelta(minutes=15)
 JOB_TIMEOUT = 120  # seconds per job per tick
+# A timed-out AMFI worker keeps running; this stops a retry from overlapping it.
+_AMFI_LOCK = threading.Lock()
 
 
 class Jobs:
@@ -60,12 +63,26 @@ class Jobs:
             return
         self._amfi_last = now
         try:
-            await self._to_thread(self._service.refresh_amfi, self._amfi_fetch)
+            ran = await self._to_thread(self._refresh_amfi_locked)
         except BaseException:  # includes the cancellation from a job timeout
             self._amfi_failed = True
             raise
+        if not ran:
+            log.warning("AMFI refresh skipped: an earlier refresh is still running")
+            self._amfi_failed = True  # retry after AMFI_RETRY_EVERY
+            return
         self._amfi_failed = False
         self._on_data_changed()
+
+    def _refresh_amfi_locked(self) -> bool:
+        """Runs on the worker thread. Returns False without refreshing if another refresh holds the lock."""
+        if not _AMFI_LOCK.acquire(blocking=False):
+            return False
+        try:
+            self._service.refresh_amfi(self._amfi_fetch)
+        finally:
+            _AMFI_LOCK.release()
+        return True
 
     async def _expiry(self, now: datetime) -> None:
         await self._to_thread(self._kite.expire_if_needed)

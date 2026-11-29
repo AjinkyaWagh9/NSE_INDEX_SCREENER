@@ -250,7 +250,7 @@ def test_slow_amfi_does_not_delay_restore_and_times_out(monkeypatch):
 
     async def slow_amfi_to_thread(fn, *args):
         calls.append(fn.__name__)
-        if fn.__name__ == "refresh_amfi":
+        if fn.__name__ == "_refresh_amfi_locked":
             await asyncio.sleep(30)  # AMFI hangs; the job timeout must cut it short
         return fn(*args)
 
@@ -261,6 +261,21 @@ def test_slow_amfi_does_not_delay_restore_and_times_out(monkeypatch):
 
     asyncio.run(tick_bounded())
     assert kite.restores == 1 and kite.expiries == 1
-    assert calls.index("restore") < calls.index("refresh_amfi")
+    assert calls.index("restore") < calls.index("_refresh_amfi_locked")
     assert auth.cleanups == 1  # jobs after the timed-out one still ran
     assert svc.amfi == 0 and jobs._amfi_failed  # timed out -> retried after AMFI_RETRY_EVERY
+
+
+def test_amfi_skipped_while_earlier_worker_still_running():
+    import web.jobs
+    now = Now(at(7, 0))
+    jobs, _, svc, _, _, changed = make(now)
+    assert web.jobs._AMFI_LOCK.acquire(blocking=False)  # a timed-out worker is still refreshing
+    try:
+        run(jobs)
+    finally:
+        web.jobs._AMFI_LOCK.release()
+    assert svc.amfi == 0 and jobs._amfi_failed and changed == []
+    now.dt = at(7, 15)
+    run(jobs)
+    assert svc.amfi == 1 and not jobs._amfi_failed and changed == [1]
