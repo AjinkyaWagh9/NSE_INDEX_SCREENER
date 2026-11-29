@@ -1,4 +1,6 @@
 import io
+import time
+import zipfile
 
 import openpyxl
 import pytest
@@ -122,3 +124,65 @@ def test_diff(universe):
     d = diff_snapshots(a, b)
     assert "Data date: 31 Oct 2026 → 30 Nov 2026" in d
     assert "1 indices removed" in d
+
+
+def test_too_many_rows(universe):
+    def edit(ws):
+        for i in range(2001):
+            ws.cell(row=200 + i, column=2, value=f"Filler {i}")
+    with pytest.raises(SheetError) as e:
+        parse_sheet(_edited(edit), universe)
+    assert e.value.errors == ["Sheet has more than 2000 rows"]
+
+
+def test_unzipped_size_limit(universe, monkeypatch):
+    import web.funds as funds
+    monkeypatch.setattr(funds, "MAX_UNZIPPED_BYTES", 1000)
+    with pytest.raises(SheetError) as e:
+        parse_sheet(SHEET.read_bytes(), universe)
+    assert e.value.errors == ["File is too large once unzipped"]
+
+
+def test_corrupt_worksheet_part_is_sheet_error(universe):
+    src = zipfile.ZipFile(io.BytesIO(SHEET.read_bytes()))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in src.infolist():
+            blob = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/sheet") and item.filename.endswith(".xml"):
+                blob = blob[: len(blob) // 3] + b"\x00garbage<<<"
+            out.writestr(item, blob)
+    with pytest.raises(SheetError):
+        parse_sheet(buf.getvalue(), universe)
+
+
+def test_long_fund_line_rejected_fast(universe):
+    data = _edited(lambda ws: ws.__setitem__("C5", "1. X" + " " * 20000 + "(₹1 cr"))
+    t0 = time.perf_counter()
+    with pytest.raises(SheetError) as e:
+        parse_sheet(data, universe)
+    assert time.perf_counter() - t0 < 1
+    assert any(m.startswith("Row 5, Largest ETFs") for m in e.value.errors)
+
+
+def test_long_index_name_and_as_of_truncated(universe):
+    data = _edited(lambda ws: (ws.__setitem__("B5", "N" * 500), ws.__setitem__("E6", "D" * 500)))
+    with pytest.raises(SheetError) as e:
+        parse_sheet(data, universe)
+    assert all(len(m) < 200 for m in e.value.errors)
+
+
+def test_as_of_truncated(universe):
+    data = _edited(lambda ws: ws.__setitem__("E5", "D" * 500))
+    snap = parse_sheet(data, universe)
+    assert len(snap.as_of) <= 40
+
+
+def test_no_funds_warning(universe):
+    def edit(ws):
+        for r in range(5, ws.max_row + 1):
+            ws.cell(row=r, column=3).value = None
+            ws.cell(row=r, column=4).value = None
+    snap = parse_sheet(_edited(edit), universe)
+    assert snap.fund_count() == 0
+    assert "No funds found in the sheet" in snap.warnings

@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import zipfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -13,6 +14,10 @@ import openpyxl
 SHEET_NAME = "Index Returns"
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_ERRORS = 50
+MAX_ROWS = 2000
+MAX_COLS = 50
+MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
+MAX_LINE_LEN = 300
 HEADERS = ("Category", "Index", "Largest ETFs (AUM)", "Largest Index Funds (AUM)", "Data as of")
 _FUND_LINE = re.compile(r"^(\d+)\.\s+(.+?)\s+\(₹([\d,]+(?:\.\d+)?)\s*cr\)$")
 _EMPTY = {"", "—", "-"}
@@ -68,7 +73,7 @@ def _parse_funds(cell, row_no: int, label: str, errors: list[str]) -> tuple:
         line = line.strip()
         if line in _EMPTY:
             continue
-        m = _FUND_LINE.match(line)
+        m = _FUND_LINE.match(line) if len(line) <= MAX_LINE_LEN else None
         if not m:
             errors.append(f"Row {row_no}, {label}: can't read '{line[:80]}' "
                           f"(expected like '1. Fund name (₹1,234 cr)')")
@@ -83,13 +88,28 @@ def parse_sheet(data: bytes, universe) -> FundSnapshot:
     if not data.startswith(b"PK\x03\x04"):
         raise SheetError(["Not an .xlsx file"])
     try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            unzipped = sum(i.file_size for i in zf.infolist())
+    except Exception as e:  # noqa: BLE001
+        raise SheetError(["Could not open the file as an Excel workbook"]) from e
+    if unzipped > MAX_UNZIPPED_BYTES:
+        raise SheetError(["File is too large once unzipped"])
+    try:
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as e:  # noqa: BLE001 - any parse failure is a user error here
         raise SheetError(["Could not open the file as an Excel workbook"]) from e
     try:
         if SHEET_NAME not in wb.sheetnames:
             raise SheetError([f"No tab named '{SHEET_NAME}'"])
-        rows = list(wb[SHEET_NAME].iter_rows(values_only=True))
+        rows = []
+        for r in wb[SHEET_NAME].iter_rows(values_only=True, max_col=MAX_COLS):
+            if len(rows) >= MAX_ROWS:
+                raise SheetError([f"Sheet has more than {MAX_ROWS} rows"])
+            rows.append(r)
+    except SheetError:
+        raise
+    except Exception as e:  # noqa: BLE001 - lazy read-only loading can fail mid-read
+        raise SheetError([f"Could not read the '{SHEET_NAME}' tab"]) from e
     finally:
         wb.close()
 
@@ -114,15 +134,15 @@ def parse_sheet(data: bytes, universe) -> FundSnapshot:
             continue
         ix = by_name.get(name)
         if ix is None:
-            errors.append(f"Row {row_no}: index '{name}' is not one of the app's indices")
+            errors.append(f"Row {row_no}: index '{name[:80]}' is not one of the app's indices")
         elif ix in indices:
-            errors.append(f"Row {row_no}: index '{name}' appears twice")
+            errors.append(f"Row {row_no}: index '{name[:80]}' appears twice")
         else:
             etfs = _parse_funds(cell("Largest ETFs (AUM)"), row_no, "Largest ETFs", errors)
             funds = _parse_funds(cell("Largest Index Funds (AUM)"), row_no, "Largest Index Funds", errors)
             lines = [ln.strip() for ln in str(cell("Data as of") or "").splitlines() if ln.strip()]
             if lines:
-                dates[lines[0]] += 1
+                dates[lines[0][:40]] += 1
             proxy = next((ln for ln in lines[1:] if ln.startswith("Proxy:")), None)
             indices[ix] = IndexFunds(etfs, funds, proxy)
         if len(errors) >= MAX_ERRORS:
@@ -134,6 +154,8 @@ def parse_sheet(data: bytes, universe) -> FundSnapshot:
 
     missing = [i.display_name for i in universe if i.id not in indices]
     warnings = []
+    if not any(v.etfs or v.index_funds for v in indices.values()):
+        warnings.append("No funds found in the sheet")
     if missing:
         more = "…" if len(missing) > 10 else ""
         warnings.append(f"{len(missing)} indices not in the sheet: {', '.join(missing[:10])}{more}")
