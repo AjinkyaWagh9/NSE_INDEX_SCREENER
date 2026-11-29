@@ -172,3 +172,32 @@ def test_app_wraps_only_the_default_live_feed(tmp_path):
     env["DATA_DIR"] = str(tmp_path / "b")
     app = create_app(Settings.from_env(env), kite_kwargs={"feed_factory": custom}, start_background=False)
     assert app.state.ctx.kite._feed_factory is custom
+
+
+class BrokenFeed:
+    def __init__(self, *args, on_status=None, **kwargs):
+        pass
+
+    def start(self):
+        raise RuntimeError("boom")
+
+    def stop(self):
+        raise RuntimeError("boom on stop")
+
+
+def test_start_and_stop_errors_are_logged_and_reported(reactor_baseline, caplog):
+    statuses, done = [], threading.Event()
+
+    def on_status(state, message):
+        statuses.append((state, message))
+        done.set()
+
+    feed = ReactorFeed(BrokenFeed, "key", "token", [], on_quotes=lambda q: None, on_status=on_status)
+    with caplog.at_level("ERROR", logger="web.reactor_thread"):
+        in_worker(feed.start)
+        assert done.wait(CONNECT_TIMEOUT)
+        in_worker(feed.stop)
+        wait_idle(reactor_baseline)
+    assert statuses == [("error", "start failed")]
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Live feed failed to start" in messages and "Live feed failed to stop" in messages

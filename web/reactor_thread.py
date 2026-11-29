@@ -6,7 +6,10 @@ reactor, so the next day's connect never happens. Instead we start the reactor o
 every feed start()/stop() on the reactor thread via callFromThread. With the reactor already
 running, KiteTicker.connect() skips its own `if not reactor.running:` branch and never calls
 reactor.run() again. Twisted is imported lazily so tests with fake feeds never touch the reactor."""
+import logging
 import threading
+
+log = logging.getLogger(__name__)
 
 REACTOR_START_TIMEOUT_S = 10.0
 
@@ -34,13 +37,30 @@ class ReactorFeed:
     """Wraps a LiveFeed-compatible factory so start()/stop() run on the reactor thread."""
 
     def __init__(self, factory, *args, **kwargs):
+        self._on_status = kwargs.get("on_status")
         self._inner = factory(*args, **kwargs)
 
     def start(self) -> None:
         from twisted.internet import reactor
         ensure_reactor()
-        reactor.callFromThread(self._inner.start)
+        reactor.callFromThread(self._start_on_reactor)
 
     def stop(self) -> None:
         from twisted.internet import reactor
-        reactor.callFromThread(self._inner.stop)
+        reactor.callFromThread(self._stop_on_reactor)
+
+    # Errors on the reactor thread never reach the caller, so report them here (Python logging, so
+    # RedactTokens applies) and keep the reactor alive.
+    def _start_on_reactor(self) -> None:
+        try:
+            self._inner.start()
+        except Exception:  # noqa: BLE001
+            log.exception("Live feed failed to start")
+            if self._on_status is not None:
+                self._on_status("error", "start failed")
+
+    def _stop_on_reactor(self) -> None:
+        try:
+            self._inner.stop()
+        except Exception:  # noqa: BLE001
+            log.exception("Live feed failed to stop")
