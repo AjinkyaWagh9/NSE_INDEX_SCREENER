@@ -204,3 +204,62 @@ def test_prod_disables_docs_and_checks_ws_origin(tmp_path):
                 ws.receive_json()
         with client.websocket_connect("/ws", headers={"origin": "https://indices.example.com"}) as ws:
             assert ws.receive_json()["type"] == "status"
+
+
+# ---------- upload guard / cookie flags ----------
+def test_login_cookie_flags(env):
+    env.ctx.auth.create_admin("admin", PW)
+    r = env.client.post("/api/admin/login", json={"username": "admin", "password": PW})
+    c = r.headers["set-cookie"]
+    low = c.lower()
+    assert "__Host-sid=" in c and "httponly" in low and "secure" in low
+    assert "samesite=lax" in low and "path=/" in low and "domain=" not in low
+
+
+def test_upload_anonymous_big_body_401(env):
+    big = b"x" * (7 * 1024 * 1024)
+    r = env.client.post("/api/admin/funds/preview", files={"file": ("a.xlsx", big)})
+    assert r.status_code == 401 and r.json() == {"detail": "Please sign in"}
+
+
+def test_upload_signed_in_big_body_413(env):
+    h = {"X-CSRF-Token": login(env)}
+    big = b"x" * (7 * 1024 * 1024)
+    r = env.client.post("/api/admin/funds/preview", files={"file": ("a.xlsx", big)}, headers=h)
+    assert r.status_code == 413
+
+
+def test_upload_guard_counts_chunked_bodies(env):
+    import asyncio
+    from web.upload_guard import UploadGuard, UPLOAD_BODY_LIMIT
+    env.ctx.auth.create_admin("guard", PW)
+    sid = env.ctx.auth.login("guard", PW, "1.1.1.1").id
+    seen = []
+
+    async def downstream(scope, receive, send):
+        while True:
+            m = await receive()
+            if m["type"] != "http.request":
+                break
+            seen.append(len(m["body"]))
+            if not m.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    chunks = iter([{"type": "http.request", "body": b"x" * (1024 * 1024), "more_body": True}] * 20)
+
+    async def receive():
+        return next(chunks, {"type": "http.disconnect"})
+
+    out = []
+
+    async def send(m):
+        out.append(m)
+
+    scope = {"type": "http", "method": "POST", "path": "/api/admin/funds/preview",
+             "headers": [(b"cookie", f"__Host-sid={sid}".encode())],
+             "app": SimpleNamespace(state=SimpleNamespace(ctx=env.ctx))}
+    asyncio.run(UploadGuard(downstream)(scope, receive, send))
+    assert out[0]["status"] == 413
+    assert sum(seen) <= UPLOAD_BODY_LIMIT

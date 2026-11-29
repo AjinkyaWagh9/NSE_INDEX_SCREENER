@@ -26,6 +26,7 @@ from web.jobs import Jobs
 from web.kite_session import KiteSessionManager
 from web.rows import make_row_builder
 from web.settings import Settings
+from web.upload_guard import UploadGuard
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).resolve().parent / "static"
@@ -77,7 +78,8 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
         finally:
             for t in tasks:
                 t.cancel()
-            kite.stop()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.to_thread(kite.stop)
             store.close()
             db.close()
 
@@ -91,6 +93,7 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse({"detail": "Something went wrong. Please try again."}, status_code=500)
 
+    app.add_middleware(UploadGuard)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)
     app.mount("/static", NoCacheStaticFiles(directory=str(STATIC)), name="static")

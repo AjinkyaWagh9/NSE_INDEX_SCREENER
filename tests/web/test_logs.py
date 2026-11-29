@@ -10,3 +10,14 @@ def test_redacts_tokens():
     msg = rec.getMessage()
     assert "XYZ789abc" not in msg and "abcDEF123456" not in msg
     assert "request_token=***" in msg and "access_token=***" in msg
+
+
+def test_uvicorn_access_logger_redacts_tuple_args():
+    from web.logs import configure_logging
+    configure_logging()
+    lg = logging.getLogger("uvicorn.access")
+    rec = lg.makeRecord("uvicorn.access", logging.INFO, __file__, 1,
+                        '%s - "%s %s HTTP/%s" %d',
+                        ("1.2.3.4:5", "GET", "/admin/kite/callback?request_token=abc123&x=1", "1.1", 302), None)
+    assert all(f.filter(rec) for f in lg.filters)
+    assert "abc123" not in rec.getMessage() and "request_token=***" in rec.getMessage()

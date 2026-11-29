@@ -67,4 +67,9 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         for t in tasks:
             t.cancel()
-        bc.unregister(client)
+        try:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        except asyncio.CancelledError:  # handler itself cancelled mid-cleanup; it is ending anyway
+            pass
+        finally:
+            bc.unregister(client)
