@@ -539,8 +539,7 @@
       .then(d => { if (d.url) document.getElementById("openZerodhaBtn").href = d.url; })
       .catch(() => {});
 
-    document.getElementById("submitTokenBtn").addEventListener("click", async () => {
-      const token = document.getElementById("modalTokenInput").value;
+    async function connectWithToken(token) {
       const feedback = document.getElementById("modalFeedback");
       feedback.className = "text-sm text-center text-slate-400 block";
       feedback.textContent = "Connecting to Zerodha…";
@@ -567,7 +566,20 @@
         feedback.className = "text-sm text-center text-rose-500 block";
         feedback.textContent = "Error: " + e;
       }
+    }
+
+    document.getElementById("submitTokenBtn").addEventListener("click", () => {
+      connectWithToken(document.getElementById("modalTokenInput").value);
     });
+
+    // Auto-connect when Zerodha redirects back with ?request_token=...
+    const urlParams = new URLSearchParams(window.location.search);
+    const redirectedToken = urlParams.get("request_token");
+    if (redirectedToken && urlParams.get("status") !== "error") {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      adminModal.classList.remove("hidden");
+      connectWithToken(redirectedToken);
+    }
 
     // Initialize theme and app
     applyTheme(currentTheme);
