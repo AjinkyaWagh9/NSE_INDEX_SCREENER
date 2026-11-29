@@ -273,6 +273,13 @@ External uptime monitor on `/healthz`. Estimated $12–18/month.
   sorts and searches while panel is open (panel unchanged), closes with Esc; zero console errors.
 - **CI:** unit + API tests gate every deploy. Existing tests keep passing.
 
-## 9. Out of scope
+## 9. Changes made while planning (simplifications)
+1. **No Tailwind build.** One hand-written `web/static/app.css`; no CSS build step or binary download.
+2. **No `SESSION_SECRET`.** Session IDs are random server-side rows, so nothing needs signing.
+3. **Login rate limit lives in the app** (10 attempts/min/IP), because stock Caddy has no rate limiter.
+   Caddy still caps request bodies at 6 MB.
+4. **Quotes messages carry `ts`** (epoch seconds) so the load test can measure delay.
+
+## 10. Out of scope
 Multiple servers / Redis, viewer accounts, email password reset, automated AUM scraping, NSE holiday calendar,
 Secrets Manager, CloudFront.
