@@ -15,6 +15,7 @@ FEED_DOWN_AFTER = timedelta(minutes=10)
 RESTORE_EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(hours=1)
 AMFI_RETRY_EVERY = timedelta(minutes=15)
+JOB_TIMEOUT = 120  # seconds per job per tick
 
 
 class Jobs:
@@ -31,9 +32,14 @@ class Jobs:
 
     async def tick(self) -> None:
         now = self._clock()
-        for job in (self._amfi, self._expiry, self._restore, self._closes, self._alerts_job, self._cleanup):
+        # Session jobs first so a slow AMFI download never delays restore-on-boot.
+        for job in (self._expiry, self._restore, self._amfi, self._closes, self._alerts_job, self._cleanup):
             try:
-                await job(now)
+                # On timeout wait_for cancels the await, but a to_thread worker cannot be interrupted and
+                # keeps running in the background until it finishes; that is acceptable here.
+                await asyncio.wait_for(job(now), timeout=JOB_TIMEOUT)
+            except TimeoutError:
+                log.error("background job %s timed out after %s s", job.__name__, JOB_TIMEOUT)
             except Exception:  # noqa: BLE001
                 log.exception("background job %s failed", job.__name__)
 
@@ -55,7 +61,7 @@ class Jobs:
         self._amfi_last = now
         try:
             await self._to_thread(self._service.refresh_amfi, self._amfi_fetch)
-        except Exception:
+        except BaseException:  # includes the cancellation from a job timeout
             self._amfi_failed = True
             raise
         self._amfi_failed = False

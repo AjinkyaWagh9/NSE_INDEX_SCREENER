@@ -239,3 +239,28 @@ def test_closes_not_captured_on_saturday_or_after_1600():
     kite.connected = True
     run(jobs)
     assert svc.closes == 0
+
+
+def test_slow_amfi_does_not_delay_restore_and_times_out(monkeypatch):
+    monkeypatch.setattr("web.jobs.JOB_TIMEOUT", 0.2)
+    now = Now(at(7, 0))
+    jobs, kite, svc, auth, _, _ = make(now)
+    kite.stored = True
+    calls = []
+
+    async def slow_amfi_to_thread(fn, *args):
+        calls.append(fn.__name__)
+        if fn.__name__ == "refresh_amfi":
+            await asyncio.sleep(30)  # AMFI hangs; the job timeout must cut it short
+        return fn(*args)
+
+    jobs._to_thread = slow_amfi_to_thread
+
+    async def tick_bounded():
+        await asyncio.wait_for(jobs.tick(), timeout=5)
+
+    asyncio.run(tick_bounded())
+    assert kite.restores == 1 and kite.expiries == 1
+    assert calls.index("restore") < calls.index("refresh_amfi")
+    assert auth.cleanups == 1  # jobs after the timed-out one still ran
+    assert svc.amfi == 0 and jobs._amfi_failed  # timed out -> retried after AMFI_RETRY_EVERY
