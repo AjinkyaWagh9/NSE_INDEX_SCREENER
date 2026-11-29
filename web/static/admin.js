@@ -312,13 +312,14 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel
 // ---------- start ----------
 async function init() {
   initTheme();
-  handleKiteRedirect();
   try {
     const me = await api("/api/admin/me");
     csrf = me.csrf;
+    handleKiteRedirect();
     await showAdmin(me.username);
   } catch (e) {
     showLogin(e instanceof ApiError && e.status === 401 ? "" : e.message);
+    handleKiteRedirect();
   }
 }
 
