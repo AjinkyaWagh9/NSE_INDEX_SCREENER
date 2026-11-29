@@ -131,3 +131,38 @@ def test_rate_limiter():
     assert rl.allow("other")
     t[0] = 61
     assert rl.allow("ip")
+
+
+def test_check_csrf_non_ascii_returns_false(db):
+    auth = AuthService(db)
+    auth.create_admin("alice", PW)
+    s = auth.login("alice", PW)
+    assert AuthService.check_csrf(s, "é") is False
+
+
+def test_rate_limiter_prunes_empty_keys():
+    t = [0.0]
+    rl = LoginRateLimiter(limit=3, window=60, clock=lambda: t[0])
+    rl.allow("a")
+    t[0] = 61
+    rl.allow("b")
+    assert "a" not in rl._hits and "b" in rl._hits
+
+
+def test_concurrent_failures_still_lock(db, clock):
+    from concurrent.futures import ThreadPoolExecutor
+    auth = AuthService(db)
+    auth.create_admin("alice", PW)
+
+    def bad(_):
+        try:
+            auth.login("alice", "wrong password!!")
+        except AuthError:
+            pass
+
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        list(ex.map(bad, range(20)))
+    with pytest.raises(AuthError):
+        auth.login("alice", PW)
+    clock.advance(15 * 60 + 1)
+    assert auth.login("alice", PW).username == "alice"

@@ -5,8 +5,9 @@ import hmac
 import re
 import secrets
 import sqlite3
+import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -54,17 +55,25 @@ class LoginRateLimiter:
 
     def __init__(self, limit: int = 10, window: float = 60.0, clock: Callable[[], float] = time.monotonic):
         self.limit, self.window, self.clock = limit, window, clock
-        self._hits: dict[str, deque] = defaultdict(deque)
+        self._hits: dict[str, deque] = {}
+        self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
-        now = self.clock()
-        hits = self._hits[key]
-        while hits and now - hits[0] >= self.window:
-            hits.popleft()
-        if len(hits) >= self.limit:
-            return False
-        hits.append(now)
-        return True
+        with self._lock:
+            now = self.clock()
+            for k in list(self._hits):
+                q = self._hits[k]
+                while q and now - q[0] >= self.window:
+                    q.popleft()
+                if not q:
+                    del self._hits[k]
+            hits = self._hits.get(key)
+            if hits is not None and len(hits) >= self.limit:
+                return False
+            if self.limit <= 0:
+                return False
+            self._hits.setdefault(key, deque()).append(now)
+            return True
 
 
 class AuthService:
@@ -119,10 +128,13 @@ class AuthService:
             verify_password(password or "", _DUMMY_HASH)  # same time cost as a real check
             raise AuthError(GENERIC_LOGIN_ERROR)
         if not verify_password(password or "", row["pw_hash"]):
-            failed = row["failed_count"] + 1
-            locked_until = now + self.lockout_s if failed >= self.max_failures else 0
-            self.db.execute("UPDATE admins SET failed_count=?, locked_until=? WHERE id=?",
-                            (0 if locked_until else failed, locked_until, row["id"]))
+            # single atomic statement: SET expressions see the row's current (old) values
+            self.db.execute(
+                "UPDATE admins SET "
+                "failed_count = CASE WHEN failed_count + 1 >= ? THEN 0 ELSE failed_count + 1 END, "
+                "locked_until = CASE WHEN failed_count + 1 >= ? THEN ? ELSE locked_until END "
+                "WHERE id=?",
+                (self.max_failures, self.max_failures, now + self.lockout_s, row["id"]))
             raise AuthError(GENERIC_LOGIN_ERROR)
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.db.transaction():
@@ -159,4 +171,4 @@ class AuthService:
 
     @staticmethod
     def check_csrf(session: Session, header_value: Optional[str]) -> bool:
-        return bool(header_value) and hmac.compare_digest(session.csrf, header_value)
+        return bool(header_value) and hmac.compare_digest(session.csrf.encode(), header_value.encode())
