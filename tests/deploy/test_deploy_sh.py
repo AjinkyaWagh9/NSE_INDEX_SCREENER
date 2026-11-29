@@ -22,7 +22,12 @@ img="$(grep '^APP_IMAGE=' .env 2>/dev/null | cut -d= -f2-)"
 echo "docker $* IMAGE=$img" >> "$FAKE_LOG"
 case "$1" in
   login) cat >/dev/null; exit 0 ;;
-  inspect) echo "${FAKE_HEALTH:-healthy}"; exit 0 ;;
+  inspect)
+    case "$3" in
+      *Config.Image*) cat "$FAKE_RUNNING" ;;  # image the app container was created from
+      *) echo "${FAKE_HEALTH:-healthy}" ;;
+    esac
+    exit 0 ;;
   image) exit 0 ;;
 esac
 # docker compose <sub> ...
@@ -33,7 +38,10 @@ case "$1" in
   logs) echo "fake app logs"; exit 0 ;;
   up)
     case " $* " in
-      *" --no-deps "*) exit 0 ;;
+      *" --no-deps "*)
+        [ -n "${FAKE_UP_FAIL_IMAGE:-}" ] && [ "$img" = "$FAKE_UP_FAIL_IMAGE" ] && exit 1
+        printf '%s' "$img" > "$FAKE_RUNNING"  # container recreated from .env's image
+        exit 0 ;;
     esac
     # Full `up` waits on app health (caddy depends_on service_healthy).
     [ "${FAKE_HEALTH:-healthy}" = healthy ] && exit 0
@@ -62,10 +70,13 @@ def _run(tmp_path, args, env_text, **fake_env):
     (deploy_dir / ".env").write_text(env_text)
     log = tmp_path / "calls.log"
     log.write_text("")
+    running = tmp_path / "running_image"
+    running.write_text(OLD)  # the old app container is up before every deploy
     env = {
         "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
         "DEPLOY_DIR": str(deploy_dir),
         "FAKE_LOG": str(log),
+        "FAKE_RUNNING": str(running),
         "AWS_REGION": "us-east-1",  # must be ignored in favour of .env
         **fake_env,
     }
@@ -97,6 +108,17 @@ def test_unhealthy_app_rolls_back(tmp_path):
     assert f"docker compose up -d --no-deps app IMAGE={OLD}" in ups
     assert not any(u.startswith("docker compose up -d IMAGE=") for u in ups)  # caddy never started
     assert "fake app logs" in proc.stderr
+
+
+def test_failed_up_with_old_container_still_healthy_rolls_back(tmp_path):
+    proc, env, calls = _run(tmp_path, [NEW, REGISTRY], f"APP_IMAGE={OLD}\n", FAKE_UP_FAIL_IMAGE=NEW)
+    assert proc.returncode == 1, proc.stdout
+    assert "Deployed and healthy" not in proc.stdout
+    assert f"APP_IMAGE={OLD}\n" in env and NEW not in env
+    ups = _ups(calls)
+    assert f"docker compose up -d --no-deps app IMAGE={OLD}" in ups
+    assert not any(u.startswith("docker compose up -d IMAGE=") for u in ups)
+    assert not (tmp_path / "indices" / ".previous_image").exists()
 
 
 def test_pull_failure_rolls_back(tmp_path):

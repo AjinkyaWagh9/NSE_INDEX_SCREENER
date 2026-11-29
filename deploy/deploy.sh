@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage (run by SSM as root): /opt/indices/deploy.sh <full-image-uri> <ecr-registry>
 #
-# Pulls the image, restarts only the app, waits for its health check, then starts/refreshes
-# Caddy. If the pull fails or the app is not healthy within ~2 minutes, .env is restored to the
-# previous image, the app is restarted on it and the script exits 1.
+# Pulls the image, restarts only the app, waits until a container created from that image is
+# healthy, then starts/refreshes Caddy. If the pull fails or the new app is not healthy within
+# ~2 minutes, .env is restored to the previous image, the app is restarted on it and the script
+# exits 1.
 #
 # Files in DEPLOY_DIR (default /opt/indices):
 #   .env             APP_IMAGE= is rewritten here; AWS_REGION= is read from here.
@@ -72,10 +73,13 @@ docker compose up -d --no-deps --remove-orphans app || true
 for _ in $(seq 1 30); do
   CID="$(docker compose ps -q app 2>/dev/null || true)"
   STATUS=""
+  RUNNING=""
   if [ -n "$CID" ]; then
     STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$CID" 2>/dev/null || true)"
+    RUNNING="$(docker inspect -f '{{.Config.Image}}' "$CID" 2>/dev/null || true)"
   fi
-  if [ "$STATUS" = "healthy" ]; then
+  # A failed `up` leaves the old container running and healthy; only the new image counts.
+  if [ "$STATUS" = "healthy" ] && [ "$RUNNING" = "$IMAGE" ]; then
     if ! docker compose up -d; then
       rollback
       exit 1
