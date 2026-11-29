@@ -52,7 +52,9 @@ class KiteSessionManager:
         self._s, self._db, self._service, self._bc, self._fernet = settings, db, service, broadcaster, fernet
         self._kite_factory, self._client_factory, self._feed_factory = kite_factory, client_factory, feed_factory
         self._clock, self._run_in_thread = clock, run_in_thread
-        self._lock = threading.Lock()
+        # Guards _feed/_gen/kite_user_id/day and the kite_token row. Re-entrant so _activate can hold it
+        # across persist + _launch (+ clear on failure). Never held across Zerodha network calls.
+        self._session_lock = threading.RLock()
         self._loop = None
         self._gen = 0
         self._feed = None
@@ -92,11 +94,12 @@ class KiteSessionManager:
         return f"{base}&redirect_params={quote('state=' + state, safe='')}"
 
     def _consume_state(self, admin_id: int, state: str) -> None:
-        row = self._db.query_one("SELECT admin_id, created_at FROM kite_state WHERE state=?", (state or "",))
-        if row is not None:
-            self._db.execute("DELETE FROM kite_state WHERE state=?", (state,))
-        if (row is None or row["admin_id"] != admin_id
-                or self._db.clock() - row["created_at"] > STATE_TTL_S):
+        state = state or ""
+        # One conditional DELETE: exactly one concurrent caller can consume a given state.
+        n = self._db.execute("DELETE FROM kite_state WHERE state=? AND admin_id=? AND created_at >= ?",
+                             (state, admin_id, self._db.clock() - STATE_TTL_S))
+        if n != 1:
+            self._db.execute("DELETE FROM kite_state WHERE state=?", (state,))  # burn wrong-admin / stale
             raise KiteLoginError("bad_state", "This login link has expired. Click Connect Zerodha again.")
 
     def _exchange(self, request_token: str) -> tuple[str, str]:
@@ -111,7 +114,11 @@ class KiteSessionManager:
         except Exception as e:  # noqa: BLE001 - network / Kite outage
             log.exception("Kite generate_session failed")
             raise KiteLoginError("exchange_failed", "Could not reach Zerodha. Please try again.") from e
-        return sess["access_token"], str(sess.get("user_id", "")).upper()
+        access = sess.get("access_token") if isinstance(sess, dict) else None
+        if not access:
+            log.error("Kite generate_session returned no access token")
+            raise KiteLoginError("exchange_failed", "Zerodha did not return a session. Please try again.")
+        return access, str(sess.get("user_id", "")).upper()
 
     def complete_login(self, admin_id: int, request_token: str, state: str) -> str:
         self._require_config()
@@ -141,13 +148,23 @@ class KiteSessionManager:
             client.validate()
         except TokenError as e:
             raise KiteLoginError("invalid_token", "Zerodha did not accept the session. Please try again.") from e
+        except Exception as e:  # noqa: BLE001 - network / Kite outage
+            log.exception("Kite session validation failed")
+            raise KiteLoginError("exchange_failed", "Could not reach Zerodha. Please try again.") from e
         day = trading_day(self._clock())
-        self._db.execute(
-            "INSERT INTO kite_token(id, enc_token, kite_user_id, trading_day, created_at) VALUES (1,?,?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET enc_token=excluded.enc_token, kite_user_id=excluded.kite_user_id, "
-            "trading_day=excluded.trading_day, created_at=excluded.created_at",
-            (self._fernet.encrypt(access_token.encode()), user_id, day.isoformat(), self._db.clock()))
-        self._launch(self._feed_factory, access_token, user_id, day)
+        enc = self._fernet.encrypt(access_token.encode())
+        with self._session_lock:
+            self._db.execute(
+                "INSERT INTO kite_token(id, enc_token, kite_user_id, trading_day, created_at) VALUES (1,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET enc_token=excluded.enc_token, kite_user_id=excluded.kite_user_id, "
+                "trading_day=excluded.trading_day, created_at=excluded.created_at",
+                (enc, user_id, day.isoformat(), self._db.clock()))
+            try:
+                self._launch(self._feed_factory, access_token, user_id, day)
+            except Exception as e:  # noqa: BLE001 - feed factory / start failed
+                log.exception("Starting the live feed failed")
+                self.clear("launch_failed")
+                raise KiteLoginError("exchange_failed", "Could not start the live feed. Please try again.") from e
         self._run_in_thread(lambda: self._backfill(client))
         return user_id
 
@@ -159,6 +176,9 @@ class KiteSessionManager:
         day = trading_day(self._clock())
         if row["trading_day"] != day.isoformat():
             self.clear("expired")
+            return False
+        if not self._s.user_allowed(row["kite_user_id"]):
+            self.clear("user_not_allowed")
             return False
         try:
             token = self._fernet.decrypt(row["enc_token"]).decode()
@@ -175,7 +195,16 @@ class KiteSessionManager:
         except Exception:  # noqa: BLE001 - Kite unreachable: keep the token, jobs retry later
             log.warning("Could not validate stored Kite token; will retry", exc_info=True)
             return False
-        self._launch(self._feed_factory, token, row["kite_user_id"], day)
+        with self._session_lock:
+            current = self._db.query_one("SELECT enc_token FROM kite_token WHERE id=1")
+            if current is None or current["enc_token"] != row["enc_token"]:
+                return False  # cleared or replaced while we were validating
+            try:
+                self._launch(self._feed_factory, token, row["kite_user_id"], day)
+            except Exception:  # noqa: BLE001
+                log.exception("Starting the live feed failed")
+                self.clear("launch_failed")
+                return False
         self._run_in_thread(lambda: self._backfill(client))
         log.info("Restored Kite session for %s", row["kite_user_id"])
         return True
@@ -193,21 +222,21 @@ class KiteSessionManager:
 
     # ---------- feed ----------
     def _launch(self, factory, token: str, user_id: str, day: date) -> None:
-        with self._lock:
-            old = self._feed
+        """Atomic w.r.t. clear/stop/other launches: every feed created is either self._feed or stopped.
+        feed.start() only spawns KiteTicker's thread, so holding the lock across it is cheap."""
+        with self._session_lock:
+            old, self._feed = self._feed, None
             self._gen += 1
             gen = self._gen
-            self._feed = None
             self.kite_user_id, self.day = user_id, day
-        if old is not None:
-            self._safe_stop(old)
-        feed = factory(self._s.kite_api_key or "fake", token, self._service.kite_tokens(),
-                       on_quotes=self._quotes_cb(gen), on_status=self._status_cb(gen))
-        with self._lock:
+            if old is not None:
+                self._safe_stop(old)
+            feed = factory(self._s.kite_api_key or "fake", token, self._service.kite_tokens(),
+                           on_quotes=self._quotes_cb(gen), on_status=self._status_cb(gen))
             self._feed = feed
-        self.feed_state, self.feed_message = "busy", "Connecting"
-        self._bc.publish_status("busy", _PUBLIC_MESSAGES["busy"])
-        feed.start()
+            self.feed_state, self.feed_message = "busy", "Connecting"
+            self._bc.publish_status("busy", _PUBLIC_MESSAGES["busy"])
+            feed.start()
 
     def _quotes_cb(self, gen: int):
         def on_quotes(quotes) -> None:
@@ -263,22 +292,23 @@ class KiteSessionManager:
             log.warning("Stopping the live feed failed", exc_info=True)
 
     def clear(self, reason: str = "cleared") -> None:
-        with self._lock:
+        with self._session_lock:
             feed, self._feed = self._feed, None
             self._gen += 1
-            had_session = self.kite_user_id is not None
+            actor = self.kite_user_id
             self.kite_user_id, self.day = None, None
-        if feed is not None:
-            self._safe_stop(feed)
-        self._db.execute("DELETE FROM kite_token WHERE id=1")
-        if had_session:
-            self._db.audit("kite_token_expired", detail=reason)
-        self.feed_state, self.feed_message = "offline", "Not connected"
-        self._bc.publish_status("offline", OFFLINE_MESSAGE)
+            if feed is not None:
+                self._safe_stop(feed)
+            deleted = self._db.execute("DELETE FROM kite_token WHERE id=1")
+            # Audit when a session existed in memory or only on disk (e.g. restore() of an expired row).
+            if actor is not None or deleted:
+                self._db.audit("kite_token_expired", actor=actor, detail=reason)
+            self.feed_state, self.feed_message = "offline", "Not connected"
+            self._bc.publish_status("offline", OFFLINE_MESSAGE)
 
     def stop(self) -> None:
-        with self._lock:
+        with self._session_lock:
             feed, self._feed = self._feed, None
             self._gen += 1
-        if feed is not None:
-            self._safe_stop(feed)
+            if feed is not None:
+                self._safe_stop(feed)
