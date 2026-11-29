@@ -397,3 +397,70 @@ def test_quotes_delivered_via_running_loop(env):
     asyncio.run(main())
     assert env.mgr.last_tick is not None
     assert env.bc.flush() is True
+
+
+def test_stale_feed_is_stopped_again_when_it_connects_late(env):
+    feeds = []
+
+    class LateFeed:
+        """Like KiteTicker before its handshake: the first stop() does nothing."""
+
+        def __init__(self, api_key, token, tokens, on_quotes, on_status):
+            self.on_quotes, self.on_status = on_quotes, on_status
+            self.stop_calls = 0
+            self.stopped = False
+            feeds.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            self.stop_calls += 1
+            if self.stop_calls > 1:
+                self.stopped = True
+
+    mgr = env.manager(feed_factory=LateFeed, run_in_thread=lambda fn: None)
+    mgr.connect_pasted("acc1")
+    stale = feeds[0]
+    mgr.connect_pasted("acc1")
+    current = feeds[1]
+    assert stale.stop_calls == 1 and not stale.stopped
+    stale.on_status("live", "")
+    assert stale.stop_calls == 2 and stale.stopped
+    token = env.service.kite_tokens()[0]
+    stale.on_quotes([Quote(token, 101.0, 100.0, 100.0, datetime(2026, 11, 30, 10, 0))])
+    assert stale.stop_calls == 3
+    assert mgr.connected and mgr._feed is current and current.stop_calls == 0
+    assert mgr.last_tick is None  # stale ticks are not applied
+
+
+def test_restore_failure_does_not_wipe_newer_session(env):
+    env.mgr.complete_login(1, "rt1", state_of(env.mgr.start_login(1)))
+    env.mgr.stop()
+    env.fk.valid["acc2"] = "AB1234"
+    holder = {}
+
+    class RacingClient:
+        """validate() of the stored token: a fresh login lands, then Zerodha rejects the old token."""
+
+        def __init__(self, api_key, token):
+            self.kite = self
+
+        def validate(self):
+            holder["mgr"].connect_pasted("acc2")
+            from screener.core.kite_client import TokenError
+            raise TokenError("Token invalid or expired")
+
+    def client_factory(api_key, token):
+        if token == "acc1":
+            return RacingClient(api_key, token)
+        return env.fk.client_factory(api_key, token)
+
+    fresh = env.manager(client_factory=client_factory, run_in_thread=lambda fn: None)
+    holder["mgr"] = fresh
+    assert fresh.restore() is False
+    assert fresh.connected and fresh.kite_user_id == "AB1234"
+    row = env.db.query_one("SELECT enc_token FROM kite_token WHERE id=1")
+    assert row is not None and env.fernet.decrypt(row["enc_token"]) == b"acc2"
+    assert not env.fk.feeds[-1].stopped and fresh._feed is env.fk.feeds[-1]
+

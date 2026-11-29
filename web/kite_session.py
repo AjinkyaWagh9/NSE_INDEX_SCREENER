@@ -175,22 +175,22 @@ class KiteSessionManager:
             return False
         day = trading_day(self._clock())
         if row["trading_day"] != day.isoformat():
-            self.clear("expired")
+            self._clear_if_stored(row["enc_token"], "expired")
             return False
         if not self._s.user_allowed(row["kite_user_id"]):
-            self.clear("user_not_allowed")
+            self._clear_if_stored(row["enc_token"], "user_not_allowed")
             return False
         try:
             token = self._fernet.decrypt(row["enc_token"]).decode()
         except InvalidToken:
             log.warning("Stored Kite token could not be decrypted (TOKEN_ENC_KEY changed?)")
-            self.clear("undecryptable")
+            self._clear_if_stored(row["enc_token"], "undecryptable")
             return False
         client = self._client_factory(self._s.kite_api_key, token)
         try:
             client.validate()
         except TokenError:
-            self.clear("token_rejected")
+            self._clear_if_stored(row["enc_token"], "token_rejected")
             return False
         except Exception:  # noqa: BLE001 - Kite unreachable: keep the token, jobs retry later
             log.warning("Could not validate stored Kite token; will retry", exc_info=True)
@@ -209,9 +209,18 @@ class KiteSessionManager:
         log.info("Restored Kite session for %s", row["kite_user_id"])
         return True
 
+    def _clear_if_stored(self, enc_token: bytes, reason: str) -> None:
+        """Clear only if the stored token is still the one the caller judged; a newer login survives."""
+        with self._session_lock:
+            current = self._db.query_one("SELECT enc_token FROM kite_token WHERE id=1")
+            if current is not None and current["enc_token"] == enc_token:
+                self.clear(reason)
+
     def expire_if_needed(self) -> None:
         if self._feed is not None and self.day != trading_day(self._clock()):
-            self.clear("expired")
+            with self._session_lock:
+                if self._feed is not None and self.day != trading_day(self._clock()):
+                    self.clear("expired")
 
     def cleanup_states(self) -> int:
         return self._db.execute("DELETE FROM kite_state WHERE created_at < ?", (self._db.clock() - STATE_TTL_S,))
@@ -231,17 +240,27 @@ class KiteSessionManager:
             self.kite_user_id, self.day = user_id, day
             if old is not None:
                 self._safe_stop(old)
+            holder: list = []  # the feed object, bound right after creation so callbacks can stop it
             feed = factory(self._s.kite_api_key or "fake", token, self._service.kite_tokens(),
-                           on_quotes=self._quotes_cb(gen), on_status=self._status_cb(gen))
+                           on_quotes=self._quotes_cb(gen, holder), on_status=self._status_cb(gen, holder))
+            holder.append(feed)
             self._feed = feed
             self.feed_state, self.feed_message = "busy", "Connecting"
             self._bc.publish_status("busy", _PUBLIC_MESSAGES["busy"])
             feed.start()
 
-    def _quotes_cb(self, gen: int):
+    def _stop_stale(self, holder: list) -> None:
+        """KiteTicker.close() before the handshake only stops reconnecting; the socket still opens and
+        streams. A callback from a stale generation therefore stops its feed again (idempotent, cheap)."""
+        if holder and holder[0] is not self._feed:
+            self._safe_stop(holder[0])
+
+    def _quotes_cb(self, gen: int, holder: list):
         def on_quotes(quotes) -> None:
-            if gen == self._gen:
-                self._call_on_loop(self._apply_quotes, gen, quotes)
+            if gen != self._gen:
+                self._stop_stale(holder)
+                return
+            self._call_on_loop(self._apply_quotes, gen, quotes)
         return on_quotes
 
     def _apply_quotes(self, gen: int, quotes) -> None:
@@ -252,9 +271,10 @@ class KiteSessionManager:
         if changed:
             self._bc.mark_changed(changed)
 
-    def _status_cb(self, gen: int):
+    def _status_cb(self, gen: int, holder: list):
         def on_status(state: str, message: str) -> None:
             if gen != self._gen:
+                self._stop_stale(holder)
                 return
             self.feed_state, self.feed_message = state, message or state
             if state == "error" and "403" in (message or ""):
