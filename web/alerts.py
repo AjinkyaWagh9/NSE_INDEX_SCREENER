@@ -30,4 +30,6 @@ class Alerts:
                 self._client().publish(TopicArn=self._topic, Subject=subject[:100], Message=body)
             except Exception:  # noqa: BLE001 - alerting must never crash the app
                 log.exception("SNS publish failed")
+                self._sent.discard(k)  # let the next tick retry
+                return False
         return True

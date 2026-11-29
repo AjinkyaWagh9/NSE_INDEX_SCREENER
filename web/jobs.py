@@ -14,6 +14,7 @@ CLOSE_CAPTURE_END = dtime(16, 0)
 FEED_DOWN_AFTER = timedelta(minutes=10)
 RESTORE_EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(hours=1)
+AMFI_RETRY_EVERY = timedelta(minutes=15)
 
 
 class Jobs:
@@ -23,6 +24,7 @@ class Jobs:
         self._amfi_fetch, self._on_data_changed = amfi_fetch, on_data_changed
         self._clock, self._to_thread = clock, to_thread
         self._amfi_last: Optional[datetime] = None
+        self._amfi_failed = False
         self._restore_last: Optional[datetime] = None
         self._cleanup_last: Optional[datetime] = None
         self._not_live_since: Optional[datetime] = None
@@ -42,13 +44,25 @@ class Jobs:
 
     async def _amfi(self, now: datetime) -> None:
         eight = now.replace(hour=AMFI_TIME.hour, minute=AMFI_TIME.minute, second=0, microsecond=0)
-        if self._amfi_last is None or (now >= eight and self._amfi_last < eight):
-            self._amfi_last = now
+        if self._amfi_last is None:
+            due = True
+        elif self._amfi_failed:
+            due = now - self._amfi_last >= AMFI_RETRY_EVERY
+        else:
+            due = now >= eight and self._amfi_last < eight
+        if not due:
+            return
+        self._amfi_last = now
+        try:
             await self._to_thread(self._service.refresh_amfi, self._amfi_fetch)
-            self._on_data_changed()
+        except Exception:
+            self._amfi_failed = True
+            raise
+        self._amfi_failed = False
+        self._on_data_changed()
 
     async def _expiry(self, now: datetime) -> None:
-        self._kite.expire_if_needed()
+        await self._to_thread(self._kite.expire_if_needed)
 
     async def _restore(self, now: datetime) -> None:
         if self._kite.connected or not self._kite.has_stored_token():
@@ -59,13 +73,14 @@ class Jobs:
 
     async def _closes(self, now: datetime) -> None:
         if self._kite.connected and now.weekday() < 5 and MARKET_CLOSE <= now.time() <= CLOSE_CAPTURE_END:
-            if self._service.capture_closes(now):
+            if await self._to_thread(self._service.capture_closes, now):
                 self._on_data_changed()
 
     async def _alerts_job(self, now: datetime) -> None:
         weekday = now.weekday() < 5
         if weekday and NOT_CONNECTED_ALERT_TIME <= now.time() < MARKET_CLOSE and not self._kite.connected:
-            self._alerts.notify("not_connected", "Zerodha not connected",
+            await self._to_thread(
+                self._alerts.notify, "not_connected", "Zerodha not connected",
                                 "Nobody has connected Zerodha today, so viewers see last closing values. "
                                 "Open /admin and click Connect Zerodha.")
         in_market = weekday and MARKET_OPEN <= now.time() <= MARKET_CLOSE
@@ -74,7 +89,7 @@ class Jobs:
                 self._not_live_since = now
             if now - self._not_live_since >= FEED_DOWN_AFTER:
                 since = self._not_live_since
-                self._alerts.notify(f"feed_down_{since:%H%M}", "Live feed down",
+                await self._to_thread(self._alerts.notify, f"feed_down_{since:%H%M}", "Live feed down",
                                     f"The Kite live feed has not been live since {since:%H:%M} IST "
                                     f"({self._kite.feed_message}).")
         else:
@@ -83,5 +98,5 @@ class Jobs:
     async def _cleanup(self, now: datetime) -> None:
         if self._cleanup_last is None or now - self._cleanup_last >= CLEANUP_EVERY:
             self._cleanup_last = now
-            self._auth.cleanup()
-            self._kite.cleanup_states()
+            await self._to_thread(self._auth.cleanup)
+            await self._to_thread(self._kite.cleanup_states)

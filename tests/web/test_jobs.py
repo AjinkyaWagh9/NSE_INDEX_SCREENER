@@ -180,3 +180,62 @@ def test_alerts_dedupe_and_publish():
     assert a.notify("k", "Subject", "Body") is False
     assert sent == [{"TopicArn": "arn:aws:sns:ap-south-1:1:t", "Subject": "Subject", "Message": "Body"}]
     assert Alerts("", "ap-south-1", clock=lambda: at(9, 30)).notify("k", "s", "b") is True  # log only
+
+
+def test_failed_publish_is_retried():
+    sent, calls = [], []
+
+    class Pub:
+        def publish(self, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("SNS down")
+            sent.append(kw)
+
+    a = Alerts("arn:aws:sns:ap-south-1:1:t", "ap-south-1", publisher=Pub(), clock=lambda: at(9, 30))
+    assert a.notify("k", "S", "B") is False
+    assert a.notify("k", "S", "B") is True
+    assert a.notify("k", "S", "B") is False
+    assert len(sent) == 1
+
+
+def test_amfi_failure_retried_every_15_minutes():
+    now = Now(at(7, 0))
+    svc = StubService(fail_amfi=True)
+    jobs, _, _, _, _, changed = make(now, service=svc)
+    run(jobs)
+    assert svc.amfi == 1 and changed == []
+    svc.fail_amfi = False
+    now.dt = at(7, 10)
+    run(jobs)
+    assert svc.amfi == 1
+    now.dt = at(7, 15)
+    run(jobs)
+    assert svc.amfi == 2 and changed == [1]
+    now.dt = at(7, 59)
+    run(jobs)
+    assert svc.amfi == 2
+    now.dt = at(8, 0)
+    run(jobs)
+    assert svc.amfi == 3
+
+
+def test_restore_not_attempted_when_connected_or_no_token():
+    jobs, kite, *_ = make(Now(at(9, 0)))
+    kite.stored = False
+    run(jobs)
+    assert kite.restores == 0
+    kite.stored, kite.connected = True, True
+    run(jobs)
+    assert kite.restores == 0
+
+
+def test_closes_not_captured_on_saturday_or_after_1600():
+    jobs, kite, svc, *_ = make(Now(at(15, 35, day=35)))
+    kite.connected = True
+    run(jobs)
+    assert svc.closes == 0
+    jobs, kite, svc, *_ = make(Now(at(16, 1)))
+    kite.connected = True
+    run(jobs)
+    assert svc.closes == 0
