@@ -1,0 +1,70 @@
+"""Public pages, data API and the viewer WebSocket."""
+import asyncio
+from pathlib import Path
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+
+from web.broadcaster import CLOSE
+from web.deps import get_ctx
+
+STATIC = Path(__file__).resolve().parent / "static"
+router = APIRouter()
+
+
+@router.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/healthz")
+async def healthz():
+    return {"ok": True}
+
+
+@router.get("/api/rows")
+async def rows(request: Request):
+    return JSONResponse(get_ctx(request).broadcaster.snapshot())
+
+
+@router.get("/api/status")
+async def status(request: Request):
+    return get_ctx(request).broadcaster.status
+
+
+@router.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    ctx = ws.app.state.ctx
+    if ctx.settings.is_prod and ws.headers.get("origin") != ctx.settings.public_origin:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    bc = ctx.broadcaster
+    client = bc.register()
+
+    async def pump():
+        try:
+            await ws.send_json(bc.status)
+            while True:
+                msg = await client.queue.get()
+                if msg is CLOSE:
+                    await ws.close(code=1013)
+                    return
+                await ws.send_json(msg)
+        except Exception:  # noqa: BLE001 - socket gone; the finally block cleans up
+            return
+
+    async def receive():
+        try:
+            while True:
+                await ws.receive_text()
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    tasks = {asyncio.create_task(pump()), asyncio.create_task(receive())}
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        bc.unregister(client)
