@@ -1,5 +1,6 @@
 """Builds the FastAPI app and wires all services together."""
 import asyncio
+import functools
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from screener.core.amfi_client import fetch_nav_bars
 from screener.core.config import now_ist
 from screener.core.db import BarStore
+from screener.core.kite_client import LiveFeed
 from screener.core.service import ScreenerService
 from screener.core.universe import load_universe
 from web import routes_admin, routes_public
@@ -24,6 +26,7 @@ from web.fake_feed import FakeFeed
 from web.funds import FundsStore, SheetError
 from web.jobs import Jobs
 from web.kite_session import KiteSessionManager
+from web.reactor_thread import ReactorFeed
 from web.rows import make_row_builder
 from web.settings import Settings
 from web.upload_guard import UploadGuard
@@ -51,7 +54,11 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
     auth = AuthService(db)
     funds = FundsStore(db)
     broadcaster = Broadcaster(make_row_builder(service), now_str=lambda: now_ist().strftime("%H:%M:%S"))
-    kite = KiteSessionManager(settings, db, service, broadcaster, settings.fernet(), **(kite_kwargs or {}))
+    kite_kwargs = dict(kite_kwargs or {})
+    # Production LiveFeed runs start()/stop() on one long-lived reactor thread (see web/reactor_thread.py).
+    # Tests pass their own feed_factory and never start the reactor; FakeFeed is not wrapped.
+    kite_kwargs.setdefault("feed_factory", functools.partial(ReactorFeed, LiveFeed))
+    kite = KiteSessionManager(settings, db, service, broadcaster, settings.fernet(), **kite_kwargs)
     alerts = Alerts(settings.alert_sns_topic_arn, settings.aws_region)
     nav_cache = settings.data_dir / "nav_cache"
     jobs = Jobs(service, kite, auth, alerts, amfi_fetch=lambda code: fetch_nav_bars(code, nav_cache),
