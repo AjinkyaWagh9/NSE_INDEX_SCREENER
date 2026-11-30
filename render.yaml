@@ -1,0 +1,32 @@
+# Render blueprint — TEST deployment on the free plan (see deploy/RENDER.md).
+# Production runs on AWS (deploy/RUNBOOK.md). Free-plan limits: the service sleeps after
+# ~15 min without traffic and has no persistent disk, so the Zerodha token and price
+# history reset on every sleep/redeploy (admin reconnects Zerodha after each wake-up).
+services:
+  - type: web
+    name: nse-index-screener
+    runtime: docker
+    plan: free
+    region: singapore            # closest Render region to India
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass  # deploy only after GitHub Actions tests pass
+    envVars:
+      - key: ENV
+        value: prod
+      # The values below are asked for when you create the blueprint (never committed).
+      - key: PUBLIC_ORIGIN           # e.g. https://nse-index-screener.onrender.com
+        sync: false
+      - key: KITE_API_KEY
+        sync: false
+      - key: KITE_API_SECRET
+        sync: false
+      - key: KITE_ALLOWED_USER_IDS   # your Zerodha client ID, e.g. AB1234
+        sync: false
+      - key: TOKEN_ENC_KEY           # 44-char Fernet key, see deploy/RENDER.md
+        sync: false
+      - key: ADMIN_BOOTSTRAP_USERNAME
+        sync: false
+      - key: ADMIN_BOOTSTRAP_PASSWORD  # at least 12 characters
+        sync: false

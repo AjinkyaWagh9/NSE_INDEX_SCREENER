@@ -1,10 +1,12 @@
 """Runtime configuration for the web app, read once from environment variables."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
 from cryptography.fernet import Fernet
+
+from web.auth import PASSWORD_MIN_LEN, USERNAME_RULE
 
 
 class SettingsError(RuntimeError):
@@ -15,15 +17,17 @@ class SettingsError(RuntimeError):
 class Settings:
     env: str
     kite_api_key: str
-    kite_api_secret: str
+    kite_api_secret: str = field(repr=False)
     kite_allowed_user_ids: frozenset
-    token_enc_key: str
+    token_enc_key: str = field(repr=False)
     data_dir: Path
     public_origin: str
     alert_sns_topic_arn: str
     aws_region: str
     fake_feed: bool
     seed_funds_path: Path
+    admin_bootstrap_username: str = ""
+    admin_bootstrap_password: str = field(default="", repr=False)
 
     @property
     def is_prod(self) -> bool:
@@ -61,7 +65,17 @@ class Settings:
             aws_region=get("AWS_REGION", "ap-south-1"),
             fake_feed=get("FAKE_FEED") == "1",
             seed_funds_path=Path(get("SEED_FUNDS_PATH", "data/ETF_Index_Shortlist.xlsx")),
+            admin_bootstrap_username=get("ADMIN_BOOTSTRAP_USERNAME").lower(),
+            # Not stripped: spaces are legal in passwords.
+            admin_bootstrap_password=environ.get("ADMIN_BOOTSTRAP_PASSWORD") or "",
         )
+        # For hosts without a shell (Render free plan): create this admin on boot if it doesn't exist.
+        if bool(s.admin_bootstrap_username) != bool(s.admin_bootstrap_password):
+            raise SettingsError("Set both ADMIN_BOOTSTRAP_USERNAME and ADMIN_BOOTSTRAP_PASSWORD, or neither")
+        if s.admin_bootstrap_username and not USERNAME_RULE.match(s.admin_bootstrap_username):
+            raise SettingsError("ADMIN_BOOTSTRAP_USERNAME must be 3-32 characters: letters, digits, '.', '_' or '-'")
+        if s.admin_bootstrap_password and len(s.admin_bootstrap_password) < PASSWORD_MIN_LEN:
+            raise SettingsError(f"ADMIN_BOOTSTRAP_PASSWORD must be at least {PASSWORD_MIN_LEN} characters")
         if s.token_enc_key:
             try:
                 Fernet(s.token_enc_key.encode())

@@ -2,11 +2,11 @@
 
 Region: **ap-south-1 (Mumbai)**. Replace `indices.example.com` with your subdomain everywhere.
 
-> **STOP: do this before merging this branch to `main`.**
-> Render auto-deploys `main`. This branch deletes `render.yaml` and `Procfile`, but Render keeps its saved build and
-> start settings, so without suspension it would build the new code and either serve it publicly in **dev mode**
-> (its own start command, no `ENV=prod`: open `/docs`, no origin check, insecure defaults) or fail to start. Either
-> way, in the Render dashboard **suspend the service** (Settings -> Suspend Service) **before merging**. See section 6.
+> **STOP: before pushing `main` to GitHub, delete the OLD Render service.**
+> The old service (built from the previous Python setup) auto-deploys `main` from its saved settings. It would build
+> the new code with its own start command and no `ENV=prod` (open `/docs`, no origin check, insecure defaults) or fail.
+> In the Render dashboard: old service -> Settings -> **Delete Web Service**. To keep testing on Render, create the new
+> Docker-based service from `render.yaml` as described in `deploy/RENDER.md`. See section 6.
 
 ## 0. Find where your domain's DNS lives (2 minutes)
 ```bash
@@ -166,10 +166,13 @@ If not connected by 09:20 IST on a weekday, an alert email is sent.
   `python3 tools/ws_load.py --url wss://indices.example.com/ws --origin https://indices.example.com --clients 1000
   --seconds 60`, run during market hours with Zerodha connected, from the server or a clock-synced machine) and check it prints PASS.
 
-## 6. Cut-over from Render
-**Before merging this branch to `main`: suspend the Render service** (see the box at the top). Render auto-deploys
-`main` from its saved settings, not from `render.yaml` (this branch deletes `render.yaml` and `Procfile`), so an
-unsuspended service would build the new code and serve it publicly in dev mode, or fail to start.
+## 6. Render (testing) and cut-over
+**Before pushing `main`: delete the old Render service** (see the box at the top). It auto-deploys `main` from its
+saved settings, not from `render.yaml`, so it would serve the new code publicly in dev mode, or fail to start.
 
-After AWS is live and verified (the site loads over HTTPS, `/healthz` is OK, the admin has connected Zerodha): delete
-the Render service.
+To keep a Render test copy, create a new service from `render.yaml` (Docker, prod mode, free plan) by following
+`deploy/RENDER.md`. A Kite app has one Redirect URL: point it at whichever host you are using
+(`https://<host>/admin/kite/callback`).
+
+After AWS is live and verified (the site loads over HTTPS, `/healthz` is OK, the admin has connected Zerodha):
+set the Kite Redirect URL to the AWS subdomain and delete the Render test service (or keep it as a fallback).

@@ -14,7 +14,7 @@ from typing import Callable, Optional
 PASSWORD_MIN_LEN = 12
 GENERIC_LOGIN_ERROR = "Invalid username or password (after 5 wrong tries, wait 15 minutes)."
 _N, _R, _P, _DKLEN = 2 ** 14, 8, 1, 32
-_USERNAME = re.compile(r"^[a-z0-9_.-]{3,32}$")
+USERNAME_RULE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 
 
 def hash_password(password: str) -> str:
@@ -87,7 +87,7 @@ class AuthService:
     @staticmethod
     def _clean_username(username: str) -> str:
         u = (username or "").strip().lower()
-        if not _USERNAME.match(u):
+        if not USERNAME_RULE.match(u):
             raise AuthError("Username must be 3-32 characters: letters, digits, '.', '_' or '-'")
         return u
 

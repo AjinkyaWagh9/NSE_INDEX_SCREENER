@@ -65,3 +65,26 @@ def test_fernet_round_trip():
     s = Settings.from_env(PROD)
     f = s.fernet()
     assert f.decrypt(f.encrypt(b"tok")) == b"tok"
+
+
+def test_admin_bootstrap_optional_and_validated():
+    s = Settings.from_env({})
+    assert s.admin_bootstrap_username == "" and s.admin_bootstrap_password == ""
+    s = Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "Admin", "ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    assert s.admin_bootstrap_username == "admin" and s.admin_bootstrap_password == "a long password 1"
+    with pytest.raises(SettingsError, match="both"):
+        Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "admin"})
+    with pytest.raises(SettingsError, match="both"):
+        Settings.from_env({"ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    with pytest.raises(SettingsError, match="12"):
+        Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "admin", "ADMIN_BOOTSTRAP_PASSWORD": "short"})
+
+
+def test_admin_bootstrap_username_validated_and_secrets_hidden_from_repr():
+    with pytest.raises(SettingsError, match="ADMIN_BOOTSTRAP_USERNAME"):
+        Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "my admin", "ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    s = Settings.from_env({**PROD, "ADMIN_BOOTSTRAP_USERNAME": "admin",
+                           "ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    text = repr(s)
+    for secret in ("a long password 1", PROD["TOKEN_ENC_KEY"], "secret"):
+        assert secret not in text

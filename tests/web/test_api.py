@@ -274,3 +274,37 @@ def test_upload_guard_counts_chunked_bodies(env):
     asyncio.run(UploadGuard(downstream)(scope, receive, send))
     assert out[0]["status"] == 413
     assert sum(seen) <= UPLOAD_BODY_LIMIT
+
+
+# ---------- admin bootstrap (Render free plan has no shell) ----------
+BOOT = {"ADMIN_BOOTSTRAP_USERNAME": "boss", "ADMIN_BOOTSTRAP_PASSWORD": "bootstrap password 1"}
+
+
+def test_admin_bootstrap_creates_admin_on_boot(tmp_path):
+    app, _ = build(tmp_path, BOOT)
+    with TestClient(app, base_url="https://testserver") as client:
+        r = client.post("/api/admin/login", json={"username": "boss", "password": "bootstrap password 1"})
+        assert r.status_code == 200
+        assert "admin_bootstrap" in [a["event"] for a in app.state.ctx.db.recent_audit(50)]
+
+
+def test_admin_bootstrap_never_overwrites_existing_password(tmp_path):
+    app, _ = build(tmp_path)
+    with TestClient(app, base_url="https://testserver"):
+        app.state.ctx.auth.create_admin("boss", "the real password 1")
+    app2, _ = build(tmp_path, BOOT)
+    with TestClient(app2, base_url="https://testserver") as client:
+        ok = client.post("/api/admin/login", json={"username": "boss", "password": "the real password 1"})
+        assert ok.status_code == 200
+        bad = client.post("/api/admin/login", json={"username": "boss", "password": "bootstrap password 1"})
+        assert bad.status_code == 401
+
+
+def test_admin_bootstrap_never_logs_password(tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    app, _ = build(tmp_path, BOOT)
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    assert "Created admin 'boss'" in caplog.text
+    assert "bootstrap password 1" not in caplog.text
