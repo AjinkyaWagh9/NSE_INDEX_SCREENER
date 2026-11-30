@@ -18,7 +18,7 @@ from screener.core.service import ScreenerService
 from screener.core.universe import load_universe
 from web import routes_admin, routes_public
 from web.alerts import Alerts
-from web.auth import AuthService, LoginRateLimiter
+from web.auth import AuthError, AuthService, LoginRateLimiter
 from web.broadcaster import Broadcaster
 from web.db import Database
 from web.deps import AppState
@@ -42,6 +42,20 @@ class NoCacheStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
+
+
+def _bootstrap_admin(settings: Settings, auth: AuthService, db: Database) -> None:
+    """Create the env-configured admin if missing. Never changes an existing admin's password."""
+    name = settings.admin_bootstrap_username
+    if not name or name in auth.list_admins():
+        return
+    try:
+        auth.create_admin(name, settings.admin_bootstrap_password)
+    except AuthError as e:
+        log.error("Admin bootstrap failed: %s", e)
+        return
+    db.audit("admin_bootstrap", name, detail="created from ADMIN_BOOTSTRAP_* settings")
+    log.info("Created admin '%s' from ADMIN_BOOTSTRAP_* settings", name)
 
 
 def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
@@ -75,6 +89,7 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
                 log.info("Seeded fund data from %s", settings.seed_funds_path)
         except SheetError as e:
             log.error("Seed fund sheet is invalid: %s", e.errors[:3])
+        await asyncio.to_thread(_bootstrap_admin, settings, auth, db)
         tasks = [asyncio.create_task(broadcaster.run())]
         if settings.fake_feed:
             kite.start_fake(FakeFeed)
