@@ -298,3 +298,13 @@ def test_admin_bootstrap_never_overwrites_existing_password(tmp_path):
         assert ok.status_code == 200
         bad = client.post("/api/admin/login", json={"username": "boss", "password": "bootstrap password 1"})
         assert bad.status_code == 401
+
+
+def test_admin_bootstrap_never_logs_password(tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    app, _ = build(tmp_path, BOOT)
+    with TestClient(app, base_url="https://testserver"):
+        pass
+    assert "Created admin 'boss'" in caplog.text
+    assert "bootstrap password 1" not in caplog.text

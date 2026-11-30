@@ -78,3 +78,13 @@ def test_admin_bootstrap_optional_and_validated():
         Settings.from_env({"ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
     with pytest.raises(SettingsError, match="12"):
         Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "admin", "ADMIN_BOOTSTRAP_PASSWORD": "short"})
+
+
+def test_admin_bootstrap_username_validated_and_secrets_hidden_from_repr():
+    with pytest.raises(SettingsError, match="ADMIN_BOOTSTRAP_USERNAME"):
+        Settings.from_env({"ADMIN_BOOTSTRAP_USERNAME": "my admin", "ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    s = Settings.from_env({**PROD, "ADMIN_BOOTSTRAP_USERNAME": "admin",
+                           "ADMIN_BOOTSTRAP_PASSWORD": "a long password 1"})
+    text = repr(s)
+    for secret in ("a long password 1", PROD["TOKEN_ENC_KEY"], "secret"):
+        assert secret not in text
