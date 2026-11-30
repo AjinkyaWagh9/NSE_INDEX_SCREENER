@@ -55,9 +55,9 @@ A Kite app has only one Redirect URL. When you move to AWS, change it to
 "Paste token instead" box on `/admin` still works.)
 
 ## 5. Daily use
-Open `https://<your-service>.onrender.com/admin` → sign in → **Connect Zerodha** →
+Open `<the address from step 3.5>/admin` → sign in → **Connect Zerodha** →
 Zerodha ID, password, TOTP → you're back on `/admin` with "Connected".
-Viewers use `https://<your-service>.onrender.com/`.
+Viewers use the address from step 3.5 itself.
 
 ## Good to know
 - The login rate limit uses the visitor IP that Render forwards. A determined attacker could
