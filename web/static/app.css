@@ -139,18 +139,31 @@ tr.row-clickable .cell-name::after { content: " ▸"; color: var(--text-muted); 
 }
 
 /* admin */
-.admin-main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.admin-main { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; align-items: stretch; }
 .card {
-  background: var(--bg-panel); border: 1px solid var(--border-panel); border-radius: 10px; padding: 16px;
+  background: var(--bg-panel); border: 1px solid var(--border-panel); border-radius: 10px; padding: 14px 16px;
   display: flex; flex-direction: column; gap: 10px;
 }
+.card-compact { padding: 12px 14px; gap: 8px; }
+.card-compact p { margin: 0; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.card-head h2 { font-size: .82rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+.kite-state { font-size: .86rem; font-weight: 600; }
 .card form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: .86rem; }
 .facts dt { color: var(--text-muted); }
-.facts dd { margin: 0; color: var(--text-title); }
-.paste summary { cursor: pointer; color: var(--text-muted); font-size: .85rem; }
+.facts dd { margin: 0; color: var(--text-title); text-align: right; }
+.row-center { align-items: center; }
+.paste summary { cursor: pointer; color: var(--text-muted); font-size: .82rem; }
 .paste form { margin-top: 8px; }
+.upload-form { flex-wrap: nowrap; }
+.file-input { flex: 1; min-width: 0; font-size: .82rem; color: var(--text-muted); }
+.file-input::file-selector-button {
+  padding: 5px 10px; margin-right: 8px; border-radius: 6px; border: 1px solid var(--btn-border);
+  background: var(--btn-bg); color: var(--btn-text); font: inherit; font-weight: 500; cursor: pointer;
+}
+.file-input::file-selector-button:hover { background: var(--btn-hover); }
 .preview { border: 1px dashed var(--border-panel); border-radius: 6px; padding: 10px; font-size: .88rem; }
 .preview ul { margin: 6px 0 0; padding-left: 18px; }
 .row-gap { display: flex; flex-wrap: wrap; gap: 8px; }
