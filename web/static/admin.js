@@ -258,9 +258,10 @@ $("rollbackBtn").addEventListener("click", async () => {
 // ---------- side panel ----------
 function fundSection(title, list, emptyText) {
   const body = list.length
-    ? el("ol", { class: "fund-list" }, ...list.map((f) => el("li", {}, el("span", {},
+    ? el("ol", { class: "fund-list" }, ...list.map((f, i) => el("li", {},
+      el("span", { class: "fund-rank", text: String(i + 1) }),
       el("span", { class: "fund-name", text: f.name }),
-      el("span", { class: "fund-aum mono", text: `₹${f.aum_cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} cr` })))))
+      el("span", { class: "fund-aum mono", text: `₹${f.aum_cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} cr` }))))
     : el("p", { class: "muted", text: emptyText });
   return el("section", { class: "fund-section" }, el("h3", { text: title }), body);
 }
@@ -282,11 +283,12 @@ function openPanel(id, trigger) {
   $("panelTitle").textContent = row.name;
   $("panelCategory").textContent = row.category;
   fillPanelReturns(row);
+  const footerChildren = [el("p", { text: `AUM in ₹ crore · as of ${funds.as_of || "—"}` })];
+  if (f.proxy_note) footerChildren.push(el("p", { class: "panel-note", text: f.proxy_note }));
   $("panelBody").replaceChildren(
     fundSection("Largest ETFs", f.etfs, "No ETF with AUM ≥ ₹10 cr tracks this index."),
     fundSection("Largest Index Funds", f.index_funds, "No index fund with AUM ≥ ₹10 cr tracks this index."),
-    el("p", { class: "muted small", text: `AUM in ₹ crore · as of ${funds.as_of || "—"}` }),
-    f.proxy_note ? el("p", { class: "muted small", text: f.proxy_note }) : null,
+    el("div", { class: "panel-footer" }, ...footerChildren),
   );
   $("panel").hidden = false;
   $("backdrop").hidden = false;
