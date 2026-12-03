@@ -408,7 +408,9 @@ def sheet_overview(wb, df, x, n_idx):
 
     put(1, "Indian Index ETFs & Index Funds — Top 3 Shortlist", bold=True, size=16, color=NAVY)
     ret_asof = pd.Timestamp(df.attrs["returns_as_of"])
-    put(2, f"NSE (Nifty) indices only · AUM/TER as of {date.today():%d %b %Y} · returns as of "
+    # AUM/TER were fetched when run_ranking.py wrote SRC, not when this sheet is rebuilt.
+    aum_asof = date.fromtimestamp(SRC.stat().st_mtime)
+    put(2, f"NSE (Nifty) indices only · AUM/TER as of {aum_asof:%d %b %Y} · returns as of "
            f"{ret_asof:%d %b %Y}", size=9, color="595959")
     for rr in (1, 2):
         ws.merge_cells(start_row=rr, start_column=1, end_row=rr, end_column=2)

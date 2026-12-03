@@ -27,7 +27,9 @@ def test_parses_real_sheet(universe):
     assert n50.index_funds[2] == Fund(3, "Navi Nifty 50 Index Fund", 4055.0)
     assert n50.tri_returns["1M"] == pytest.approx(0.1348)
     assert n50.tri_returns["5Y"] == pytest.approx(0.1029)
-    assert n50.tri_returns["6M"] is None
+    # 6M / 2Y are chained from the AUG2026 and NOV2025 dashboards.
+    assert n50.tri_returns["6M"] == pytest.approx((1 + 0.0872) * (1 + 0.0289) - 1)
+    assert n50.tri_returns["2Y"] == pytest.approx(((1 + 0.0082) * (1 + 0.0994)) ** 0.5 - 1)
     assert snap.warnings == []
     assert snap.fund_count() == 315
     proxies = [v for v in snap.indices.values() if v.proxy_note]
