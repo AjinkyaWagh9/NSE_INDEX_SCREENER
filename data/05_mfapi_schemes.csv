@@ -2133,9 +2133,24 @@ Scheme_Code,Scheme_Name,ISIN_Growth,ISIN_Div_Reinvest
 154838,Axis Nifty EV & New Age Automotive Index Fund - Direct Plan - Growth,INF846KA1630,
 154839,Axis Nifty EV & New Age Automotive Index Fund - Regular Plan - Growth,INF846KA1622,
 154852,ICICI Prudential BSE Power ETF,INF109K1A724,
-154855,UTI Nifty India New Age Consumption Index Fund - Direct Plan - Growth Option,,
-154856,UTI Nifty India New Age Consumption Index Fund - Regular Plan - Growth Option,,
+154855,UTI Nifty India New Age Consumption Index Fund - Direct Plan - Growth Option,INF789F1AI09,
+154856,UTI Nifty India New Age Consumption Index Fund - Regular Plan - Growth Option,INF789F1AH91,
+154862,Kotak Nifty Realty Index Fund - Direct Plan - Growth,INF174KA1H22,
+154863,Kotak Nifty Realty Index Fund - Direct Plan - IDCW Payout & Reinvestment,INF174KA1H30,INF174KA1H48
+154864,Kotak Nifty Realty Index Fund - Regular Plan - Growth,INF174KA1H55,
+154865,Kotak Nifty Realty Index Fund - Regular Plan - IDCW Payout & Reinvestment,INF174KA1H63,INF174KA1H71
+154870,Invesco India Silver ETF - Regular Plan - Growth,INF205KA1CP9,
+154871,Invesco India Silver ETF Fund of Fund - Direct Plan - Growth,INF205KA1CT1,
+154872,Invesco India Silver ETF Fund of Fund - Direct Plan - IDCW,INF205KA1CU9,INF205KA1CV7
+154873,Invesco India Silver ETF Fund of Fund - Regular Plan - Growth,INF205KA1CQ7,
+154874,Invesco India Silver ETF Fund of Fund - Regular Plan - IDCW,INF205KA1CR5,INF205KA1CS3
+154875,Edelweiss Nifty Energy ETF - Direct Plan - Growth,INF754K01XZ1,
 154882,quant Silver ETF FOF - Direct Plan - Growth Option,INF966L01FH4,
 154883,quant Silver ETF FOF - Regular Plan - Growth Option,INF966L01FK8,
 154884,quant Silver ETF FOF - Direct Plan - IDCW Payout Option,INF966L01FI2,INF966L01FJ0
 154885,quant Silver ETF FOF - Regular Plan - IDCW Payout Option,INF966L01FL6,INF966L01FM4
+154939,Motilal Oswal Nifty 10 yr Benchmark G-Sec ETF - Direct Plan - GROWTH,INF247L01HY0,
+154940,Motilal Oswal Nifty500 Growth 50 ETF - Direct Plan - GROWTH,INF247L01HZ7,
+154941,Motilal Oswal Nifty PSU Bank ETF - Direct Plan - GROWTH,INF247L01IA8,
+154942,Motilal Oswal Nifty Private Bank ETF - Direct Plan - GROWTH,INF247L01IB6,
+154943,Motilal Oswal Nifty REITS & Realty ETF - Direct Plan - GROWTH,INF247L01IC4,
