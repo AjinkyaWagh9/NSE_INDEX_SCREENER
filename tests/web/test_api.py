@@ -51,6 +51,14 @@ def test_healthz_rows_status(env):
     assert env.client.get("/healthz").json() == {"ok": True}
     rows = env.client.get("/api/rows").json()
     assert len(rows) == 130 and all("etfs" not in r and "index_funds" not in r for r in rows)
+    tri = env.client.get("/api/tri").json()
+    assert tri["as_of"] == "30 Nov 2026"
+    assert tri["periods"] == ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"]
+    assert len(tri["rows"]) == 130
+    assert all("etfs" not in r and "index_funds" not in r for r in tri["rows"])
+    n50 = next(r for r in tri["rows"] if r["id"] == "NIFTY 50")
+    assert n50["returns"]["1M"] == pytest.approx(0.1348)
+    assert n50["returns"]["5Y"] == pytest.approx(0.1029)
     st = env.client.get("/api/status").json()
     assert st["type"] == "status" and st["state"] == "offline"
 
@@ -58,6 +66,19 @@ def test_healthz_rows_status(env):
 def test_index_page(env):
     r = env.client.get("/")
     assert r.status_code == 200 and "NSE Index Screener" in r.text
+
+
+def test_history_endpoint(env):
+    from datetime import date
+    from screener.core.returns import Bar
+    env.ctx.service.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 19), 99.0, 100.0)], "kite")
+    env.ctx.service._bars.pop("NIFTY 50", None)
+    r = env.client.get("/api/history", params={"id": "NIFTY 50"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == "NIFTY 50" and body["bars"] == [["2026-11-19", 99.0, 100.0]]
+    assert "etfs" not in body and "index_funds" not in body
+    assert env.client.get("/api/history", params={"id": "UNKNOWN"}).status_code == 404
 
 
 def test_static_no_cache(env):
@@ -174,8 +195,9 @@ def test_kite_paste_token(env):
 def test_funds_seeded(env):
     login(env)
     f = env.client.get("/api/admin/funds").json()
-    assert f["as_of"] == "31 Oct 2026" and len(f["indices"]) == 130
+    assert f["as_of"] == "30 Nov 2026" and len(f["indices"]) == 130
     assert f["indices"]["NIFTY 50"]["etfs"][0] == {"rank": 1, "name": "SBI Nifty 50 ETF", "aum_cr": 203017.0}
+    assert f["indices"]["NIFTY 50"]["tri_returns"]["1M"] == pytest.approx(0.1348)
 
 
 def test_upload_preview_commit_rollback(env):
@@ -184,9 +206,9 @@ def test_upload_preview_commit_rollback(env):
     files = {"file": ("s.xlsx", SHEET.read_bytes(),
                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
     p = env.client.post("/api/admin/funds/preview", files=files, headers=h).json()
-    assert p["ok"] and p["index_count"] == 130 and p["fund_count"] == 315 and p["as_of"] == "31 Oct 2026"
+    assert p["ok"] and p["index_count"] == 130 and p["fund_count"] == 315 and p["as_of"] == "30 Nov 2026"
     r = env.client.post("/api/admin/funds/commit", json={"upload_id": p["upload_id"]}, headers=h)
-    assert r.json() == {"ok": True, "as_of": "31 Oct 2026"}
+    assert r.json() == {"ok": True, "as_of": "30 Nov 2026"}
     assert env.client.post("/api/admin/funds/commit", json={"upload_id": p["upload_id"]},
                            headers=h).status_code == 400   # single use
     assert env.client.get("/api/admin/status").json()["has_previous_funds"] is True

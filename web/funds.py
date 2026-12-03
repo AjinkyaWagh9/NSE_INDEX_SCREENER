@@ -1,7 +1,8 @@
-"""Largest ETFs / index funds by AUM for each index (admin-only data), parsed from the
+"""Largest ETFs / index funds by AUM and monthly TRI returns for each index, parsed from the
 'Index Returns' tab of ETF_Index_Shortlist.xlsx."""
 import io
 import json
+import math
 import re
 import zipfile
 from collections import Counter
@@ -19,8 +20,21 @@ MAX_COLS = 50
 MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
 MAX_LINE_LEN = 300
 HEADERS = ("Category", "Index", "Largest ETFs (AUM)", "Largest Index Funds (AUM)", "Data as of")
+TRI_COLS = (
+    ("1M", "1M"),
+    ("3M", "3M"),
+    ("6M", "6M"),
+    ("1Y", "1Y"),
+    ("2Y CAGR", "2Y"),
+    ("3Y CAGR", "3Y"),
+    ("5Y CAGR", "5Y"),
+    ("7Y CAGR", "7Y"),
+    ("10Y CAGR", "10Y"),
+    ("15Y CAGR", "15Y"),
+)
+BASE_TRI_PERIODS = ("1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y")
 _FUND_LINE = re.compile(r"^(\d+)\.\s+(.+?)\s+\(₹([\d,]+(?:\.\d+)?)\s*cr\)$")
-_EMPTY = {"", "—", "-"}
+_EMPTY = {"", "—", "–", "-"}
 
 
 @dataclass(frozen=True)
@@ -35,6 +49,7 @@ class IndexFunds:
     etfs: tuple
     index_funds: tuple
     proxy_note: Optional[str] = None
+    tri_returns: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -49,14 +64,14 @@ class FundSnapshot:
     def to_payload(self) -> dict:
         return {"as_of": self.as_of, "indices": {
             ix: {"etfs": [asdict(f) for f in v.etfs], "index_funds": [asdict(f) for f in v.index_funds],
-                 "proxy_note": v.proxy_note}
+                 "proxy_note": v.proxy_note, "tri_returns": dict(v.tri_returns)}
             for ix, v in self.indices.items()}}
 
     @classmethod
     def from_payload(cls, payload: dict) -> "FundSnapshot":
         indices = {
             ix: IndexFunds(tuple(Fund(**f) for f in v["etfs"]), tuple(Fund(**f) for f in v["index_funds"]),
-                           v.get("proxy_note"))
+                           v.get("proxy_note"), dict(v.get("tri_returns") or {}))
             for ix, v in payload["indices"].items()}
         return cls(payload["as_of"], indices, [])
 
@@ -80,6 +95,32 @@ def _parse_funds(cell, row_no: int, label: str, errors: list[str]) -> tuple:
             continue
         funds.append(Fund(int(m.group(1)), m.group(2).strip(), float(m.group(3).replace(",", ""))))
     return tuple(funds)
+
+
+def _parse_tri_val(cell, row_no: int, label: str, errors: list[str]) -> Optional[float]:
+    if cell is None:
+        return None
+    if isinstance(cell, bool):
+        errors.append(f"Row {row_no}, {label}: invalid return value")
+        return None
+    if isinstance(cell, (int, float)):
+        val = float(cell)
+        if not math.isfinite(val):
+            errors.append(f"Row {row_no}, {label}: non-finite return value")
+            return None
+        return val
+    s = str(cell).strip()
+    if s in _EMPTY:
+        return None
+    try:
+        val = float(s[:-1].strip()) / 100.0 if s.endswith("%") else float(s)
+    except ValueError:
+        errors.append(f"Row {row_no}, {label}: can't read '{s[:40]}' (expected a return or '–')")
+        return None
+    if not math.isfinite(val):
+        errors.append(f"Row {row_no}, {label}: non-finite return value")
+        return None
+    return val
 
 
 def parse_sheet(data: bytes, universe) -> FundSnapshot:
@@ -113,11 +154,16 @@ def parse_sheet(data: bytes, universe) -> FundSnapshot:
     finally:
         wb.close()
 
-    header_idx, col = None, {}
+    header_idx, col, tri_col = None, {}, {}
     for i, r in enumerate(rows[:20]):
         cells = [str(c).strip() if c is not None else "" for c in r]
         if all(h in cells for h in HEADERS):
             header_idx, col = i, {h: cells.index(h) for h in HEADERS}
+            for hdr, key in TRI_COLS:
+                if hdr in cells:
+                    tri_col[key] = cells.index(hdr)
+                elif key in cells:
+                    tri_col[key] = cells.index(key)
             break
     if header_idx is None:
         raise SheetError(["Header row not found; expected columns: " + ", ".join(HEADERS)])
@@ -144,7 +190,11 @@ def parse_sheet(data: bytes, universe) -> FundSnapshot:
             if lines:
                 dates[lines[0][:40]] += 1
             proxy = next((ln for ln in lines[1:] if ln.startswith("Proxy:")), None)
-            indices[ix] = IndexFunds(etfs, funds, proxy)
+            tri_returns = {
+                key: _parse_tri_val(r[idx] if idx < len(r) else None, row_no, key, errors)
+                for key, idx in tri_col.items()
+            }
+            indices[ix] = IndexFunds(etfs, funds, proxy, tri_returns)
         if len(errors) >= MAX_ERRORS:
             break
     if errors:
@@ -170,14 +220,48 @@ def diff_snapshots(old: Optional[FundSnapshot], new: FundSnapshot) -> list[str]:
     if old.as_of != new.as_of:
         changes.append(f"Data date: {old.as_of} → {new.as_of}")
     common = set(old.indices) & set(new.indices)
-    changed = sum(1 for ix in common if old.indices[ix] != new.indices[ix])
-    changes.append(f"{changed} indices have different funds or AUM")
+    changed_funds = sum(
+        1 for ix in common
+        if (old.indices[ix].etfs, old.indices[ix].index_funds, old.indices[ix].proxy_note)
+        != (new.indices[ix].etfs, new.indices[ix].index_funds, new.indices[ix].proxy_note)
+    )
+    changes.append(f"{changed_funds} indices have different funds or AUM")
+    changed_tri = sum(1 for ix in common if old.indices[ix].tri_returns != new.indices[ix].tri_returns)
+    if changed_tri:
+        changes.append(f"{changed_tri} indices have different TRI returns")
     added, removed = set(new.indices) - set(old.indices), set(old.indices) - set(new.indices)
     if added:
         changes.append(f"{len(added)} indices added")
     if removed:
         changes.append(f"{len(removed)} indices removed")
     return changes
+
+
+def public_tri_payload(snapshot: Optional[FundSnapshot], universe) -> dict:
+    """Public monthly TRI payload: returns only, never exposes ETF/index fund names or AUM."""
+    if snapshot is None:
+        return {"as_of": None, "periods": list(BASE_TRI_PERIODS), "rows": []}
+    periods = list(BASE_TRI_PERIODS)
+    for _, key in TRI_COLS:
+        if key not in periods and any(
+            v.tri_returns.get(key) is not None for v in snapshot.indices.values()
+        ):
+            periods.append(key)
+    rows = []
+    for info in universe:
+        entry = snapshot.indices.get(info.id)
+        tri = entry.tri_returns if entry else {}
+        is_proxy = bool(entry and entry.proxy_note)
+        rows.append({
+            "id": info.id,
+            "name": info.display_name,
+            "tab": info.tab,
+            "category": info.category,
+            "is_proxy": is_proxy,
+            "note": "Tracking-fund NAV (proxy)" if is_proxy else "NSE Index Dashboard (TRI)",
+            "returns": {p: tri.get(p) for p in periods},
+        })
+    return {"as_of": snapshot.as_of, "periods": periods, "rows": rows}
 
 
 class FundsStore:
@@ -220,7 +304,13 @@ class FundsStore:
         return True
 
     def seed_if_empty(self, path: Path, universe) -> bool:
-        if self._cache is not None or not Path(path).exists():
+        if not Path(path).exists():
             return False
+        if self._cache is not None:
+            row = self._db.query_one("SELECT uploaded_by FROM fund_snapshots WHERE is_current=1 "
+                                     "ORDER BY id DESC LIMIT 1")
+            has_tri = any(v.tri_returns for v in self._cache.indices.values())
+            if has_tri or not row or row["uploaded_by"] != "seed":
+                return False
         self.save(parse_sheet(Path(path).read_bytes(), universe), "seed")
         return True

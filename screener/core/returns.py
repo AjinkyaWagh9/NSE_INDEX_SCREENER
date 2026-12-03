@@ -7,10 +7,11 @@ from typing import Optional, Sequence
 
 from screener.core.config import MAX_ANCHOR_GAP_DAYS
 
-PERIODS = ("7D", "15D", "1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y")
+PERIODS = ("7D", "15D", "1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y")
 _SPEC = {"7D": ("d", 7), "15D": ("d", 15), "1M": ("m", 1), "3M": ("m", 3), "6M": ("m", 6),
-         "1Y": ("m", 12), "2Y": ("m", 24), "3Y": ("m", 36), "5Y": ("m", 60)}
-_CAGR_YEARS = {"2Y": 2, "3Y": 3, "5Y": 5}
+         "1Y": ("m", 12), "2Y": ("m", 24), "3Y": ("m", 36), "5Y": ("m", 60),
+         "7Y": ("m", 84), "10Y": ("m", 120), "15Y": ("m", 180)}
+_CAGR_YEARS = {"2Y": 2, "3Y": 3, "5Y": 5, "7Y": 7, "10Y": 10, "15Y": 15}
 
 
 @dataclass(frozen=True)

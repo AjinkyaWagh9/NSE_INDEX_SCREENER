@@ -77,6 +77,9 @@ def test_public_page(server, page):
     page.goto(server + "/")
     page.wait_for_selector("tbody tr")
     assert page.locator("tbody tr").count() > 50
+    assert "PRI" in page.locator(".disclaimer-bar").inner_text()
+    for p in ("7Y", "10Y", "15Y"):
+        assert page.locator(f"th:has-text('{p}')").count() == 1
     first_before = page.locator("tbody tr").first.inner_text()
     page.click("th:has-text('Index')")
     assert (page.locator("tbody tr").first.inner_text() != first_before
@@ -84,6 +87,24 @@ def test_public_page(server, page):
     before = page.locator("tbody tr").count()
     page.fill("input[type=search]", "bank")
     assert 3 <= page.locator("tbody tr").count() < before
+    assert page.locator("text=Largest ETFs").count() == 0
+
+    # Public chart side panel (never shows fund AUM)
+    page.click("tbody tr[data-id='NIFTY 50']")
+    pub_panel = page.locator("#panel")
+    pub_panel.wait_for(state="visible")
+    assert page.locator("#panel .chart-canvas").count() == 1
+    assert page.locator("text=Largest ETFs").count() == 0
+    page.keyboard.press("Escape")
+    pub_panel.wait_for(state="hidden")
+
+    # Monthly TRI tab
+    page.fill("input[type=search]", "")
+    page.click("button[data-tab='Monthly TRI']")
+    page.wait_for_selector("tbody tr[data-id='NIFTY 50']")
+    assert "TRI" in page.locator(".disclaimer-bar").inner_text()
+    assert "30 Nov 2026" in page.locator(".disclaimer-bar").inner_text()
+    assert page.locator("th:has-text('Gap %')").count() == 0
     assert page.locator("text=Largest ETFs").count() == 0
 
 
@@ -94,11 +115,17 @@ def test_admin_panel(server, page):
     page.fill("#loginPass", PW)
     page.click("#loginBtn")
     page.wait_for_selector("#adminView:not([hidden])")
+    assert "AUM as of" in page.locator("#adminView").inner_text()
+    assert "last AUM data update" in page.locator("#adminView").inner_text()
     page.wait_for_selector("tbody tr[data-id='NIFTY 50']")
     page.click("tbody tr[data-id='NIFTY 50']")
     panel = page.locator("#panel")
     panel.wait_for(state="visible")
-    assert "SBI Nifty 50 ETF" in panel.inner_text()
+    panel_text = panel.inner_text()
+    assert page.locator("#panel .chart-canvas").count() == 1
+    assert "SBI Nifty 50 ETF" in panel_text
+    assert "Live returns (PRI)" in panel_text
+    assert "Monthly returns (TRI)" in panel_text
     # The modal backdrop blocks real clicks on the table, so dispatch_event drives the
     # sort (and fill drives the search) to force a re-render behind the open panel.
     page.dispatch_event("th:has-text('5Y')", "click")

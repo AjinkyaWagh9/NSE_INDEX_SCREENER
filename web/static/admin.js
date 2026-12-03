@@ -1,5 +1,6 @@
 // Admin page: sign-in, Zerodha connect, live status, AUM upload and the fund side panel.
-import { createScreener, el, fmtPct, initTheme } from "/static/app.js";
+import { createScreener, el, initTheme } from "/static/app.js";
+import { initIndexPanel } from "/static/chart.js";
 
 const KITE_MESSAGES = {
   signed_out: "Your admin session ended. Sign in and click Connect Zerodha again.",
@@ -18,9 +19,32 @@ let funds = { as_of: null, indices: {} };
 let screener = null;
 let statusTimer = null;
 let pendingUpload = null;
-let panelId = null;
-let panelTrigger = null;
 let noticeTimer = null;
+
+function fundSection(title, list, emptyText) {
+  const body = list.length
+    ? el("ol", { class: "fund-list" }, ...list.map((f, i) => el("li", {},
+      el("span", { class: "fund-rank", text: String(i + 1) }),
+      el("span", { class: "fund-name", text: f.name }),
+      el("span", { class: "fund-aum mono", text: `₹${f.aum_cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} cr` }))))
+    : el("p", { class: "muted", text: emptyText });
+  return el("section", { class: "fund-section" }, el("h3", { text: title }), body);
+}
+
+const panel = initIndexPanel({
+  getScreener: () => screener,
+  getTri: (id) => ({ tri: (funds.indices[id] || {}).tri_returns || {}, asOf: funds.as_of }),
+  renderBody: (id) => {
+    const f = funds.indices[id] || { etfs: [], index_funds: [], proxy_note: null };
+    const footerChildren = [el("p", { text: `AUM in ₹ crore · AUM data as of ${funds.as_of || "—"}` })];
+    if (f.proxy_note) footerChildren.push(el("p", { class: "panel-note", text: f.proxy_note }));
+    return [
+      fundSection("Largest ETFs", f.etfs, "No ETF with AUM ≥ ₹10 cr tracks this index."),
+      fundSection("Largest Index Funds", f.index_funds, "No index fund with AUM ≥ ₹10 cr tracks this index."),
+      el("div", { class: "panel-footer" }, ...footerChildren),
+    ];
+  },
+});
 
 class ApiError extends Error {
   constructor(status, message, data) { super(message); this.status = status; this.data = data; }
@@ -65,7 +89,7 @@ function showLogin(message = "") {
   csrf = null;
   clearInterval(statusTimer);
   statusTimer = null;
-  closePanel();
+  panel.close();
   pendingUpload = null;
   $("commitBtn").hidden = true;
   $("uploadPreview").hidden = true;
@@ -84,8 +108,8 @@ async function showAdmin(username) {
   $("logoutBtn").hidden = false;
   $("adminUser").textContent = username;
   if (!screener) {
-    screener = createScreener({ mount: $("screener"), onRowClick: openPanel });
-    screener.onUpdate((row) => { if (row.id === panelId) fillPanelReturns(row); });
+    screener = createScreener({ mount: $("screener"), onRowClick: panel.open });
+    screener.onUpdate(panel.onRowUpdate);
   }
   if (!statusTimer) {
     statusTimer = setInterval(() => refreshStatus().catch((e) => {
@@ -213,7 +237,7 @@ $("uploadForm").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/admin/funds/preview", { method: "POST", form });
     pendingUpload = r.upload_id;
-    renderPreview(`Looks good: ${r.index_count} indices, ${r.fund_count} funds, as of ${r.as_of}`,
+    renderPreview(`Looks good: ${r.index_count} indices, ${r.fund_count} funds, AUM & TRI as of ${r.as_of}`,
       [...r.changes, ...r.warnings], false);
     $("commitBtn").hidden = false;
   } catch (err) {
@@ -234,8 +258,8 @@ $("commitBtn").addEventListener("click", async () => {
     $("commitBtn").hidden = true;
     $("uploadPreview").hidden = true;
     $("fileInput").value = "";
-    notice(`Fund data updated (as of ${r.as_of}).`);
-    await Promise.all([loadFunds(), refreshStatus(), loadAudit()]);
+    notice(`Fund & TRI data updated (AUM as of ${r.as_of}).`);
+    await Promise.all([loadFunds(), refreshStatus(), loadAudit(), screener ? screener.reloadTri() : null]);
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401) && !$("commitBtn").hidden) pendingUpload = uploadId;
     handleError(err);
@@ -248,68 +272,12 @@ $("rollbackBtn").addEventListener("click", async () => {
   if (!window.confirm("Go back to the previous fund data?")) return;
   try {
     const r = await api("/api/admin/funds/rollback", { method: "POST" });
-    notice(`Rolled back. Fund data is now as of ${r.as_of}.`);
-    await Promise.all([loadFunds(), refreshStatus(), loadAudit()]);
+    notice(`Rolled back. Fund & TRI data is now as of ${r.as_of}.`);
+    await Promise.all([loadFunds(), refreshStatus(), loadAudit(), screener ? screener.reloadTri() : null]);
   } catch (err) {
     handleError(err);
   }
 });
-
-// ---------- side panel ----------
-function fundSection(title, list, emptyText) {
-  const body = list.length
-    ? el("ol", { class: "fund-list" }, ...list.map((f, i) => el("li", {},
-      el("span", { class: "fund-rank", text: String(i + 1) }),
-      el("span", { class: "fund-name", text: f.name }),
-      el("span", { class: "fund-aum mono", text: `₹${f.aum_cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} cr` }))))
-    : el("p", { class: "muted", text: emptyText });
-  return el("section", { class: "fund-section" }, el("h3", { text: title }), body);
-}
-
-function fillPanelReturns(row) {
-  $("panelReturns").replaceChildren(...[["1D", "day"], ["1Y", "1Y"], ["5Y", "5Y"]].map(([label, key]) => {
-    const v = fmtPct(row.returns ? row.returns[key] : null);
-    return el("div", { class: "stat" }, el("span", { class: "stat-label", text: label }),
-      el("span", { class: `stat-value ${v.cls}`, text: v.text }));
-  }));
-}
-
-function openPanel(id, trigger) {
-  const row = screener && screener.getRow(id);
-  if (!row) return;
-  panelId = id;
-  panelTrigger = trigger;
-  const f = funds.indices[id] || { etfs: [], index_funds: [], proxy_note: null };
-  $("panelTitle").textContent = row.name;
-  $("panelCategory").textContent = row.category;
-  fillPanelReturns(row);
-  const footerChildren = [el("p", { text: `AUM in ₹ crore · as of ${funds.as_of || "—"}` })];
-  if (f.proxy_note) footerChildren.push(el("p", { class: "panel-note", text: f.proxy_note }));
-  $("panelBody").replaceChildren(
-    fundSection("Largest ETFs", f.etfs, "No ETF with AUM ≥ ₹10 cr tracks this index."),
-    fundSection("Largest Index Funds", f.index_funds, "No index fund with AUM ≥ ₹10 cr tracks this index."),
-    el("div", { class: "panel-footer" }, ...footerChildren),
-  );
-  $("panel").hidden = false;
-  $("backdrop").hidden = false;
-  $("panelClose").focus();
-}
-
-function closePanel() {
-  if (panelId === null) return;
-  $("panel").hidden = true;
-  $("backdrop").hidden = true;
-  const id = panelId;
-  panelId = null;
-  let target = panelTrigger;
-  if (!target || !document.contains(target)) target = document.querySelector('tr[data-id="' + CSS.escape(id) + '"]');
-  panelTrigger = null;
-  if (target) target.focus();
-}
-
-$("panelClose").addEventListener("click", closePanel);
-$("backdrop").addEventListener("click", closePanel);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); });
 
 // ---------- start ----------
 async function init() {

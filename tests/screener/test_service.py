@@ -33,21 +33,42 @@ def svc(tmp_path):
     return ScreenerService(universe, BarStore(tmp_path / "t.db"))
 
 
-def test_first_backfill_pulls_five_years(svc):
+def test_first_backfill_pulls_fifteen_years(svc):
     c = FakeClient()
     progress = []
     assert svc.backfill_kite(c, TODAY, progress=lambda d, t: progress.append((d, t))) == []
-    start = months_back(TODAY, 60) - timedelta(days=7)
+    start = months_back(TODAY, 180) - timedelta(days=7)
     assert c.calls == [(1, start, TODAY - timedelta(days=1)), (2, start, TODAY - timedelta(days=1))]
     assert progress[-1] == (2, 2)
 
 
 def test_next_backfill_restarts_from_last_stored_day(svc):
+    start = months_back(TODAY, 180) - timedelta(days=7)
     svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 18), None, 1.0)], "kite")
     svc.store.upsert_bars("NIFTY BANK", [Bar(TODAY, None, 1.0)], "kite")   # self-captured close today
+    svc.store.set_history_start("NIFTY 50", start)
+    svc.store.set_history_start("NIFTY BANK", start)
     c = FakeClient()
     svc.backfill_kite(c, TODAY)
     assert c.calls == [(1, date(2026, 11, 18), date(2026, 11, 22))]        # BANK: nothing to fetch yet
+
+
+def test_upgrades_existing_five_year_db_to_fifteen_years_once(svc):
+    # Simulate an existing DB that already has 5Y of bars but no backfill_meta record
+    svc.store.upsert_bars("NIFTY 50", [Bar(date(2021, 11, 16), None, 1.0), Bar(date(2026, 11, 22), None, 2.0)], "kite")
+    svc.store.upsert_bars("NIFTY BANK", [Bar(date(2021, 11, 16), None, 1.0), Bar(TODAY, None, 2.0)], "kite")
+    c = FakeClient()
+    svc.backfill_kite(c, TODAY)
+    start = months_back(TODAY, 180) - timedelta(days=7)
+    assert c.calls == [
+        (1, start, date(2021, 11, 15)),
+        (1, date(2026, 11, 22), date(2026, 11, 22)),
+        (2, start, date(2021, 11, 15)),
+    ]
+    # Second backfill on the next day does not re-fetch the 15Y window (even for young indices)
+    c2 = FakeClient()
+    svc.backfill_kite(c2, TODAY + timedelta(days=1))
+    assert c2.calls == [(1, date(2026, 11, 22), TODAY), (2, TODAY, TODAY)]
 
 
 def test_backfill_isolates_failures_but_propagates_token_errors(svc):
@@ -104,3 +125,15 @@ def test_live_quote_uses_quote_prev_close_before_backfill(svc):
     svc.apply_quotes([Quote(1, 102.0, 101.0, 100.0, datetime(2026, 11, 23, 10, 0))])
     r = svc.row("NIFTY 50", TODAY).result
     assert r.live and r.day == pytest.approx(0.02) and r.gap == pytest.approx(0.01)
+
+
+def test_history_returns_bars_and_appends_live_quote(svc):
+    svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 19), 99.0, 100.0)], "kite")
+    h1 = svc.history("NIFTY 50", TODAY)
+    assert h1["live"] is False and h1["bars"] == [["2026-11-19", 99.0, 100.0]]
+    svc.apply_quotes([Quote(1, 103.5, 101.0, 100.0, datetime(2026, 11, 23, 10, 0))])
+    h2 = svc.history("NIFTY 50", TODAY)
+    assert h2["live"] is True
+    assert h2["bars"] == [["2026-11-19", 99.0, 100.0], ["2026-11-23", 101.0, 103.5]]
+    with pytest.raises(KeyError):
+        svc.history("NO SUCH INDEX", TODAY)

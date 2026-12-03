@@ -26,3 +26,19 @@ def test_pages_use_local_assets():
 def test_js_never_uses_innerhtml():
     for js in STATIC.glob("*.js"):
         assert "innerHTML" not in js.read_text(encoding="utf-8"), f"{js.name} uses innerHTML"
+
+
+def test_ui_includes_pri_disclaimer_long_periods_tri_tab_and_aum_date_note():
+    app_js = (STATIC / "app.js").read_text(encoding="utf-8")
+    admin_html = (STATIC / "admin.html").read_text(encoding="utf-8")
+    index_html = (STATIC / "index.html").read_text(encoding="utf-8")
+    chart_js = (STATIC / "chart.js").read_text(encoding="utf-8")
+    for p in ('"7Y"', '"10Y"', '"15Y"'):
+        assert p in app_js
+    assert "PRI (Price Return Index" in app_js
+    assert "Monthly TRI" in app_js
+    assert "AUM as of" in admin_html
+    assert "last AUM data update" in admin_html
+    assert 'id="panelChart"' in admin_html and 'id="panelChart"' in index_html
+    assert "10 DMA" in chart_js and "21 DMA" in chart_js
+    assert "style=" not in chart_js

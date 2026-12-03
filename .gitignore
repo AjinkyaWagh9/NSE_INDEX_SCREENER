@@ -15,3 +15,4 @@ screener/nav_cache/
 screener/.token_cache.json
 .devdata/
 .devdata-docker/
+.DS_Store

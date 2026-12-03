@@ -1,11 +1,14 @@
-// Shared screener UI: theme, status badge, returns table (tabs, search, sort) and live updates.
-export const PERIODS = ["7D", "15D", "1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"];
-const TABS = ["All", "Broad Market", "Sector", "Thematic", "Strategy / Factor", "Debt"];
-const COLUMNS = [["category", "Category"], ["name", "Index"], ["gap", "Gap %"], ["day", "Day %"],
+// Shared screener UI: theme, status badge, PRI & monthly TRI returns tables, search, sort and live updates.
+export const PERIODS = ["7D", "15D", "1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y"];
+const TRI_TAB = "Monthly TRI";
+const TABS = ["All", "Broad Market", "Sector", "Thematic", "Strategy / Factor", "Debt", TRI_TAB];
+const DEFAULT_TRI_PERIODS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y"];
+const TRI_CATEGORIES = ["All Categories", "Equity (All)", "Broad Market", "Sector", "Thematic", "Strategy / Factor", "Debt"];
+const PRI_COLUMNS = [["category", "Category"], ["name", "Index"], ["gap", "Gap %"], ["day", "Day %"],
   ...PERIODS.map((p) => [p, p])];
-const VALUE_COLS = ["gap", "day", ...PERIODS];
-const EQUITY_NOTE = "Price index returns from Kite (excluding dividends). 1Y and shorter are plain returns; 2Y, 3Y and 5Y are annualised (CAGR).";
-const DEBT_NOTE = "Rows marked '· NAV' use the tracking fund's NAV (previous business day) and have no Gap %. Bharat Bond, 10 Yr and 8-13 Yr G-Sec rows are live from Kite.";
+const PRI_VALUE_COLS = ["gap", "day", ...PERIODS];
+const EQUITY_NOTE = "Disclaimer: Live returns shown are PRI (Price Return Index — excluding dividends) from Kite. 1Y and shorter are absolute returns; 2Y, 3Y, 5Y, 7Y, 10Y and 15Y are annualised (CAGR).";
+const DEBT_NOTE = "Disclaimer: Returns shown are PRI / tracking-fund NAV returns (not TRI). Rows marked '· NAV' use the tracking fund's NAV (previous business day) and have no Gap %. Bharat Bond, 10 Yr and 8–13 Yr G-Sec rows are live PRI from Kite.";
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -67,40 +70,72 @@ export function setStatus(state, message, updatedAt) {
 }
 
 export function createScreener({ mount, onRowClick = null }) {
-  const state = { rows: [], byId: new Map(), tab: "All", query: "", sortCol: "1Y", sortAsc: false };
+  const state = {
+    rows: [], byId: new Map(),
+    tri: { asOf: null, periods: DEFAULT_TRI_PERIODS, rows: [] },
+    tab: "All", triCategory: "All Categories", query: "",
+    priSort: { col: "1Y", asc: false },
+    triSort: { col: "1Y", asc: false },
+  };
   const listeners = [];
 
   const tabButtons = TABS.map((t) => el("button", {
-    class: "tab-btn", type: "button", role: "tab", "data-tab": t, text: t,
+    class: t === TRI_TAB ? "tab-btn tab-btn-tri" : "tab-btn", type: "button", role: "tab", "data-tab": t, text: t,
     onclick: () => { state.tab = t; render(); },
   }));
+  const triCatSelect = el("select", {
+    class: "input tri-cat", "aria-label": "Filter TRI category", hidden: true,
+    onchange: (e) => { state.triCategory = e.target.value; render(); },
+  }, ...TRI_CATEGORIES.map((c) => el("option", { value: c, text: c })));
   const search = el("input", {
     class: "input search", type: "search", placeholder: "Search index…", "aria-label": "Search index",
     oninput: (e) => { state.query = e.target.value.trim().toLowerCase(); render(); },
   });
   const sortIcons = new Map();
   const headRow = el("tr");
-  for (const [col, label] of COLUMNS) {
-    const numeric = col !== "category" && col !== "name";
-    const icon = el("span", { class: "sort-icon" });
-    sortIcons.set(col, icon);
-    headRow.append(el("th", {
-      class: numeric ? "th num" : "th", scope: "col",
-      onclick: () => {
-        if (state.sortCol === col) state.sortAsc = !state.sortAsc;
-        else { state.sortCol = col; state.sortAsc = !numeric; }
-        render();
-      },
-    }, `${label} `, icon));
-  }
   const tbody = el("tbody");
+  const disclaimerBar = el("div", { class: "disclaimer-bar", role: "note" });
   const rowCount = el("span", { class: "mono" });
   const footNote = el("span");
   mount.replaceChildren(
-    el("section", { class: "filter-bar" }, el("div", { class: "tabs", role: "tablist" }, ...tabButtons), search),
+    el("section", { class: "filter-bar" },
+      el("div", { class: "tabs", role: "tablist" }, ...tabButtons),
+      el("div", { class: "filter-controls" }, triCatSelect, search)),
+    disclaimerBar,
     el("div", { class: "table-wrap" }, el("table", { class: "screener" }, el("thead", {}, headRow), tbody)),
     el("footer", { class: "footer-bar" }, footNote, rowCount),
   );
+
+  function isTri() { return state.tab === TRI_TAB; }
+  function currentSort() { return isTri() ? state.triSort : state.priSort; }
+  function activeColumns() {
+    if (!isTri()) return PRI_COLUMNS;
+    return [["category", "Category"], ["name", "Index"], ...state.tri.periods.map((p) => [p, p])];
+  }
+  function activeValueCols() { return isTri() ? state.tri.periods : PRI_VALUE_COLS; }
+
+  let renderedModeKey = "";
+  function renderHeader() {
+    const modeKey = isTri() ? `tri:${state.tri.periods.join(",")}` : "pri";
+    if (modeKey === renderedModeKey) return;
+    renderedModeKey = modeKey;
+    sortIcons.clear();
+    const cells = activeColumns().map(([col, label]) => {
+      const numeric = col !== "category" && col !== "name";
+      const icon = el("span", { class: "sort-icon" });
+      sortIcons.set(col, icon);
+      return el("th", {
+        class: numeric ? "th num" : "th", scope: "col",
+        onclick: () => {
+          const s = currentSort();
+          if (s.col === col) s.asc = !s.asc;
+          else { s.col = col; s.asc = !numeric; }
+          render();
+        },
+      }, `${label} `, icon);
+    });
+    headRow.replaceChildren(...cells);
+  }
 
   function sortValue(r, col) {
     if (col === "category") return r.category;
@@ -110,31 +145,40 @@ export function createScreener({ mount, onRowClick = null }) {
 
   function visibleRows() {
     const q = state.query;
-    return state.rows.filter((r) => {
-      if (state.tab === "All") { if (r.tab !== "equity") return false; }
-      else if (state.tab === "Debt") { if (r.tab !== "debt") return false; }
-      else if (r.category !== state.tab) return false;
+    const tri = isTri();
+    const source = tri ? state.tri.rows : state.rows;
+    const s = currentSort();
+    return source.filter((r) => {
+      if (tri) {
+        if (state.triCategory === "Equity (All)") { if (r.tab !== "equity") return false; }
+        else if (state.triCategory === "Debt") { if (r.tab !== "debt") return false; }
+        else if (state.triCategory !== "All Categories" && r.category !== state.triCategory) return false;
+      } else {
+        if (state.tab === "All") { if (r.tab !== "equity") return false; }
+        else if (state.tab === "Debt") { if (r.tab !== "debt") return false; }
+        else if (r.category !== state.tab) return false;
+      }
       return !q || r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)
         || r.category.toLowerCase().includes(q);
     }).sort((a, b) => {
-      const va = sortValue(a, state.sortCol);
-      const vb = sortValue(b, state.sortCol);
+      const va = sortValue(a, s.col);
+      const vb = sortValue(b, s.col);
       const na = va === null || va === undefined;
       const nb = vb === null || vb === undefined;
       if (na && nb) return 0;
       if (na) return 1;
       if (nb) return -1;
-      if (typeof va === "string") return state.sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
-      return state.sortAsc ? va - vb : vb - va;
+      if (typeof va === "string") return s.asc ? va.localeCompare(vb) : vb.localeCompare(va);
+      return s.asc ? va - vb : vb - va;
     });
   }
 
   function buildRow(r, i) {
     const tr = el("tr", { class: i % 2 ? "row-odd" : "row-even", "data-id": r.id });
     const name = el("td", { class: "td cell-name", title: r.note || "" }, r.name);
-    if (r.source === "amfi") name.append(el("span", { class: "nav-tag", text: " · NAV" }));
+    if (r.source === "amfi" || r.is_proxy) name.append(el("span", { class: "nav-tag", text: " · NAV" }));
     tr.append(el("td", { class: "td cell-category", text: r.category }), name);
-    for (const col of VALUE_COLS) {
+    for (const col of activeValueCols()) {
       const td = el("td", { "data-col": col });
       setPct(td, r.returns ? r.returns[col] : null);
       tr.append(td);
@@ -150,18 +194,31 @@ export function createScreener({ mount, onRowClick = null }) {
     return tr;
   }
 
+  function triNote() {
+    const asOf = state.tri.asOf ? `As of ${state.tri.asOf}` : "No monthly TRI data uploaded yet";
+    return `Monthly TRI (Total Return Index — including reinvested dividends) from NSE Index Dashboard · Updated monthly along with AUM · ${asOf}. 1M–1Y are absolute returns; 2Y–5Y are annualised (CAGR). Rows marked '· NAV' use a tracking fund's NAV as proxy.`;
+  }
+
   function render() {
+    renderHeader();
+    const tri = isTri();
+    triCatSelect.hidden = !tri;
     const rows = visibleRows();
     tbody.replaceChildren(...rows.map(buildRow));
     rowCount.textContent = `${rows.length} rows`;
-    footNote.textContent = state.tab === "Debt" ? DEBT_NOTE : EQUITY_NOTE;
+    const note = tri ? triNote() : (state.tab === "Debt" ? DEBT_NOTE : EQUITY_NOTE);
+    disclaimerBar.textContent = note;
+    footNote.textContent = tri
+      ? `TRI data as of ${state.tri.asOf || "—"} (updated monthly with AUM)`
+      : "PRI returns (excluding dividends)";
     for (const b of tabButtons) {
       const on = b.dataset.tab === state.tab;
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     }
+    const s = currentSort();
     sortIcons.forEach((icon, col) => {
-      icon.textContent = col === state.sortCol ? (state.sortAsc ? "▲" : "▼") : "";
+      icon.textContent = col === s.col ? (s.asc ? "▲" : "▼") : "";
     });
   }
 
@@ -170,20 +227,38 @@ export function createScreener({ mount, onRowClick = null }) {
     if (!old) return;
     state.rows[state.rows.indexOf(old)] = row;
     state.byId.set(row.id, row);
-    const tr = tbody.querySelector(`tr[data-id="${CSS.escape(row.id)}"]`);
-    if (tr) {
-      for (const td of tr.querySelectorAll("td[data-col]")) {
-        const col = td.dataset.col;
-        const nv = row.returns ? row.returns[col] : null;
-        const ov = old.returns ? old.returns[col] : null;
-        setPct(td, nv);
-        if (col === "day" && nv !== null && ov !== null && Math.abs(nv - ov) > 0.00005) {
-          void td.offsetWidth; // restart the animation
-          td.classList.add(nv > ov ? "flash-up" : "flash-down");
+    if (!isTri()) {
+      const tr = tbody.querySelector(`tr[data-id="${CSS.escape(row.id)}"]`);
+      if (tr) {
+        for (const td of tr.querySelectorAll("td[data-col]")) {
+          const col = td.dataset.col;
+          const nv = row.returns ? row.returns[col] : null;
+          const ov = old.returns ? old.returns[col] : null;
+          setPct(td, nv);
+          if (col === "day" && nv !== null && ov !== null && Math.abs(nv - ov) > 0.00005) {
+            void td.offsetWidth; // restart the animation
+            td.classList.add(nv > ov ? "flash-up" : "flash-down");
+          }
         }
       }
     }
     for (const fn of listeners) fn(row);
+  }
+
+  async function loadTri() {
+    const res = await fetch("/api/tri").catch(() => null);
+    if (!res || !res.ok) return;
+    try {
+      const data = await res.json();
+      if (data && Array.isArray(data.rows)) {
+        state.tri = {
+          asOf: data.as_of || null,
+          periods: Array.isArray(data.periods) && data.periods.length ? data.periods : DEFAULT_TRI_PERIODS,
+          rows: data.rows,
+        };
+        if (isTri()) render();
+      }
+    } catch { /* ignore malformed TRI response */ }
   }
 
   let loaded = false;
@@ -192,6 +267,7 @@ export function createScreener({ mount, onRowClick = null }) {
     const [rowsRes, statusRes] = await Promise.all([
       fetch("/api/rows"),
       fetch("/api/status").catch(() => null),
+      loadTri(),
     ]);
     if (!rowsRes.ok) throw new Error("load failed");
     const rows = await rowsRes.json();
@@ -253,6 +329,9 @@ export function createScreener({ mount, onRowClick = null }) {
   tryLoad().finally(connect);
   return {
     getRow: (id) => state.byId.get(id),
+    getTriRow: (id) => state.tri.rows.find((r) => r.id === id) || null,
+    getTriAsOf: () => state.tri.asOf,
     onUpdate: (fn) => { listeners.push(fn); },
+    reloadTri: loadTri,
   };
 }

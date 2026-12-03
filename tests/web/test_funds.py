@@ -20,11 +20,14 @@ def _edited(edit) -> bytes:
 
 def test_parses_real_sheet(universe):
     snap = parse_sheet(SHEET.read_bytes(), universe)
-    assert snap.as_of == "31 Oct 2026"
+    assert snap.as_of == "30 Nov 2026"
     assert len(snap.indices) == 130
     n50 = snap.indices["NIFTY 50"]
     assert n50.etfs[0] == Fund(1, "SBI Nifty 50 ETF", 203017.0)
     assert n50.index_funds[2] == Fund(3, "Navi Nifty 50 Index Fund", 4055.0)
+    assert n50.tri_returns["1M"] == pytest.approx(0.1348)
+    assert n50.tri_returns["5Y"] == pytest.approx(0.1029)
+    assert n50.tri_returns["6M"] is None
     assert snap.warnings == []
     assert snap.fund_count() == 315
     proxies = [v for v in snap.indices.values() if v.proxy_note]
@@ -96,23 +99,36 @@ def test_store_save_rollback(db, universe):
     assert store.current() is None and not store.has_previous() and not store.rollback()
     a = parse_sheet(SHEET.read_bytes(), universe)
     store.save(a, "alice")
-    assert store.current().as_of == "31 Oct 2026" and not store.has_previous()
-    b = FundSnapshot("30 Nov 2026", dict(a.indices), [])
+    assert store.current().as_of == "30 Nov 2026" and not store.has_previous()
+    b = FundSnapshot("31 Dec 2026", dict(a.indices), [])
     store.save(b, "alice")
-    assert store.current().as_of == "30 Nov 2026" and store.has_previous()
-    c = FundSnapshot("31 Dec 2026", dict(a.indices), [])
+    assert store.current().as_of == "31 Dec 2026" and store.has_previous()
+    c = FundSnapshot("31 Jan 2027", dict(a.indices), [])
     store.save(c, "alice")
     assert db.query_one("SELECT COUNT(*) AS n FROM fund_snapshots")["n"] == 2   # keeps 2
     assert store.rollback()
-    assert store.current().as_of == "30 Nov 2026" and not store.has_previous()
-    assert FundsStore(db).current().as_of == "30 Nov 2026"   # persisted
+    assert store.current().as_of == "31 Dec 2026" and not store.has_previous()
+    assert FundsStore(db).current().as_of == "31 Dec 2026"   # persisted
 
 
 def test_seed_if_empty(db, universe, tmp_path):
     store = FundsStore(db)
     assert not store.seed_if_empty(tmp_path / "missing.xlsx", universe)
     assert store.seed_if_empty(SHEET, universe)
-    assert not store.seed_if_empty(SHEET, universe)  # already has data
+    assert not store.seed_if_empty(SHEET, universe)  # already has data with TRI
+
+
+def test_seed_upgrades_legacy_seed_without_tri(db, universe):
+    snap = parse_sheet(SHEET.read_bytes(), universe)
+    legacy = FundSnapshot("31 Oct 2026", {
+        ix: type(v)(v.etfs, v.index_funds, v.proxy_note, {})
+        for ix, v in snap.indices.items()
+    }, [])
+    store = FundsStore(db)
+    store.save(legacy, "seed")
+    assert store.seed_if_empty(SHEET, universe)
+    assert store.current().as_of == "30 Nov 2026"
+    assert store.current().indices["NIFTY 50"].tri_returns["1M"] == pytest.approx(0.1348)
 
 
 def test_diff(universe):
@@ -120,10 +136,32 @@ def test_diff(universe):
     assert diff_snapshots(None, a) == ["First upload"]
     changed = dict(a.indices)
     del changed["NIFTY 50"]
-    b = FundSnapshot("30 Nov 2026", changed, [])
+    b = FundSnapshot("31 Dec 2026", changed, [])
     d = diff_snapshots(a, b)
-    assert "Data date: 31 Oct 2026 → 30 Nov 2026" in d
+    assert "Data date: 30 Nov 2026 → 31 Dec 2026" in d
     assert "1 indices removed" in d
+
+
+def test_legacy_payload_without_tri_loads_cleanly():
+    legacy = {
+        "as_of": "31 Oct 2026",
+        "indices": {
+            "NIFTY 50": {
+                "etfs": [{"rank": 1, "name": "SBI Nifty 50 ETF", "aum_cr": 100.0}],
+                "index_funds": [],
+                "proxy_note": None,
+            }
+        },
+    }
+    snap = FundSnapshot.from_payload(legacy)
+    assert snap.indices["NIFTY 50"].tri_returns == {}
+
+
+def test_bad_tri_cell_is_rejected(universe):
+    data = _edited(lambda ws: ws.__setitem__("E5", "not-a-number"))
+    with pytest.raises(SheetError) as e:
+        parse_sheet(data, universe)
+    assert any("Row 5, 1M" in m for m in e.value.errors)
 
 
 def test_too_many_rows(universe):
@@ -166,14 +204,14 @@ def test_long_fund_line_rejected_fast(universe):
 
 
 def test_long_index_name_and_as_of_truncated(universe):
-    data = _edited(lambda ws: (ws.__setitem__("B5", "N" * 500), ws.__setitem__("E6", "D" * 500)))
+    data = _edited(lambda ws: (ws.__setitem__("B5", "N" * 500), ws.__setitem__("L6", "D" * 500)))
     with pytest.raises(SheetError) as e:
         parse_sheet(data, universe)
     assert all(len(m) < 200 for m in e.value.errors)
 
 
 def test_as_of_truncated(universe):
-    data = _edited(lambda ws: ws.__setitem__("E5", "D" * 500))
+    data = _edited(lambda ws: ws.__setitem__("L5", "D" * 500))
     snap = parse_sheet(data, universe)
     assert len(snap.as_of) <= 40
 

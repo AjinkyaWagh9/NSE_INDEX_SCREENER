@@ -4,7 +4,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable, Iterable, Optional
 
 from kiteconnect import KiteConnect, KiteTicker
@@ -14,6 +14,7 @@ from screener.core.config import HIST_MIN_INTERVAL_S
 from screener.core.returns import Bar
 
 log = logging.getLogger(__name__)
+MAX_HISTORY_DAYS = 1900  # Kite allows up to 2000 calendar days per daily-candle request
 
 
 class TokenError(Exception):
@@ -97,7 +98,7 @@ class KiteClient:
                 self._sleep(wait)
         self._last_call = self._clock()
 
-    def daily_bars(self, instrument_token: int, from_date: date, to_date: date) -> list[Bar]:
+    def _fetch_chunk(self, instrument_token: int, from_date: date, to_date: date) -> list[Bar]:
         for attempt in range(self.RETRIES):
             self._throttle()
             try:
@@ -111,6 +112,17 @@ class KiteClient:
                 log.warning("historical_data %s failed (%s); retrying", instrument_token, e)
                 self._sleep(2 ** attempt)
         return [Bar(_to_date(c["date"]), c.get("open"), float(c["close"])) for c in candles]
+
+    def daily_bars(self, instrument_token: int, from_date: date, to_date: date) -> list[Bar]:
+        if from_date > to_date:
+            return []
+        out: list[Bar] = []
+        cursor = from_date
+        while cursor <= to_date:
+            chunk_end = min(to_date, cursor + timedelta(days=MAX_HISTORY_DAYS - 1))
+            out.extend(self._fetch_chunk(instrument_token, cursor, chunk_end))
+            cursor = chunk_end + timedelta(days=1)
+        return out
 
 
 class LiveFeed:

@@ -61,11 +61,15 @@ def test_young_index_has_blank_long_periods():
 
 
 def test_multi_year_periods_are_cagr():
-    bars = [Bar(date(2021, 11, 20), None, 100.0), Bar(date(2024, 11, 20), None, 120.0),
-            Bar(date(2026, 11, 19), None, 150.0)]
+    bars = [Bar(date(2011, 11, 20), None, 100.0), Bar(date(2016, 11, 20), None, 110.0),
+            Bar(date(2019, 11, 20), None, 125.0), Bar(date(2021, 11, 20), None, 100.0),
+            Bar(date(2024, 11, 20), None, 120.0), Bar(date(2026, 11, 19), None, 150.0)]
     r = compute_returns(bars, date(2026, 11, 20), live_price=161.051)
     assert r.periods["5Y"] == pytest.approx(0.10, abs=1e-6)       # 1.1 ** 5 = 1.61051
     assert r.periods["2Y"] == pytest.approx((161.051 / 120) ** 0.5 - 1)
+    assert r.periods["7Y"] == pytest.approx((161.051 / 125) ** (1 / 7) - 1)
+    assert r.periods["10Y"] == pytest.approx((161.051 / 110) ** (1 / 10) - 1)
+    assert r.periods["15Y"] == pytest.approx((161.051 / 100) ** (1 / 15) - 1)
 
 
 def test_one_year_is_plain_return():

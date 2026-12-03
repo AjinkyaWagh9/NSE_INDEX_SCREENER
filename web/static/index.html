@@ -23,5 +23,29 @@
   </header>
   <div id="offlineBanner" class="banner" role="status" hidden></div>
   <main class="main"><div id="screener"></div></main>
+
+  <div id="backdrop" class="backdrop" hidden></div>
+  <aside id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>
+    <div class="panel-head">
+      <div><h2 id="panelTitle"></h2><p id="panelCategory" class="muted"></p></div>
+      <button id="panelClose" class="btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="panelChart" class="panel-chart"></div>
+    <div class="panel-returns-wrap">
+      <div class="panel-returns-head">
+        <h3>Live returns (PRI)</h3>
+        <span class="muted small">Excludes dividends</span>
+      </div>
+      <div id="panelReturns" class="stats"></div>
+    </div>
+    <div id="panelTriWrap" class="panel-returns-wrap" hidden>
+      <div class="panel-returns-head">
+        <h3>Monthly returns (TRI)</h3>
+        <span id="panelTriAsOf" class="muted small"></span>
+      </div>
+      <div id="panelTriReturns" class="stats stats-tri"></div>
+    </div>
+    <div id="panelBody" class="fund-body"></div>
+  </aside>
 </body>
 </html>

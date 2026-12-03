@@ -60,18 +60,34 @@ class ScreenerService:
         end = today - timedelta(days=1)
         failed = []
         for n, info in enumerate(todo, 1):
-            # Re-fetch the last stored day so a self-captured close is replaced by Kite's official one.
-            start = self.store.last_date(info.id) or first_start
-            if start <= end:
-                try:
-                    bars = client.daily_bars(info.kite_instrument_token, start, end)
+            last = self.store.last_date(info.id)
+            hist_from = self.store.history_start(info.id)
+            ranges = []
+            if last is None:
+                if first_start <= end:
+                    ranges.append((first_start, end))
+            else:
+                # If history was never pulled back to first_start (e.g. upgrading 5Y -> 15Y DB), fetch earlier bars once.
+                if hist_from is None or hist_from > first_start:
+                    first = self.store.first_date(info.id)
+                    back_end = min(end, first - timedelta(days=1)) if first else end
+                    if first_start <= back_end:
+                        ranges.append((first_start, back_end))
+                # Re-fetch the last stored day so a self-captured close is replaced by Kite's official one.
+                if last <= end:
+                    ranges.append((last, end))
+            try:
+                for start, stop in ranges:
+                    bars = client.daily_bars(info.kite_instrument_token, start, stop)
                     self.store.upsert_bars(info.id, bars, "kite")
                     self._bars.pop(info.id, None)
-                except TokenError:
-                    raise
-                except Exception:  # noqa: BLE001 - one index must not stop the others
-                    log.exception("history fill-in failed for %s", info.id)
-                    failed.append(info.id)
+                if hist_from is None or first_start < hist_from:
+                    self.store.set_history_start(info.id, first_start)
+            except TokenError:
+                raise
+            except Exception:  # noqa: BLE001 - one index must not stop the others
+                log.exception("history fill-in failed for %s", info.id)
+                failed.append(info.id)
             progress(n, len(todo))
         return failed
 
@@ -134,6 +150,32 @@ class ScreenerService:
 
     def rows(self, today: date) -> list[RowData]:
         return [self.row(i.id, today) for i in self.universe]
+
+    def history(self, index_id: str, today: date) -> dict:
+        """Daily [iso_date, open, close] bars for charting, appending today's live price if available."""
+        if index_id not in self._by_id:
+            raise KeyError(index_id)
+        info = self._by_id[index_id]
+        bars = self._bars.get(index_id)
+        if bars is None:
+            bars = self._bars[index_id] = self.store.bars(index_id)
+        q = self._quotes.get(index_id)
+        live = q is not None and _quote_date(q) == today
+        pts = [[b.date.isoformat(), b.open, b.close] for b in bars]
+        if live and q.last_price is not None:
+            iso = today.isoformat()
+            if pts and pts[-1][0] == iso:
+                pts[-1] = [iso, q.open if q.open is not None else pts[-1][1], q.last_price]
+            else:
+                pts.append([iso, q.open, q.last_price])
+        return {
+            "id": info.id,
+            "name": info.display_name,
+            "category": info.category,
+            "source": info.source,
+            "live": live,
+            "bars": pts,
+        }
 
     @staticmethod
     def _note(info: IndexInfo, res: ReturnSet) -> str:

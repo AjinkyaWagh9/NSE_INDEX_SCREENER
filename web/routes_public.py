@@ -2,11 +2,13 @@
 import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
+from screener.core.config import today_ist
 from web.broadcaster import CLOSE
 from web.deps import get_ctx
+from web.funds import public_tri_payload
 
 STATIC = Path(__file__).resolve().parent / "static"
 router = APIRouter()
@@ -26,6 +28,22 @@ async def healthz():
 @router.get("/api/rows")
 async def rows(request: Request):
     return JSONResponse(get_ctx(request).broadcaster.snapshot())
+
+
+@router.get("/api/tri")
+async def tri_rows(request: Request):
+    ctx = get_ctx(request)
+    return JSONResponse(public_tri_payload(ctx.funds.current(), ctx.universe))
+
+
+@router.get("/api/history")
+async def history(request: Request, id: str):
+    ctx = get_ctx(request)
+    try:
+        # SQLite read of up to 15Y of bars: keep it off the event loop.
+        return JSONResponse(await asyncio.to_thread(ctx.service.history, id, today_ist()))
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail="Unknown index") from e
 
 
 @router.get("/api/status")

@@ -7,10 +7,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QLabel
 
 from screener.desktop.ui.table_model import COLUMNS, ScreenerProxy, ScreenerTableModel
 
-EQUITY_FOOTER = ("Price index returns from Kite (excluding dividends). 1Y and shorter are plain "
-                 "returns; 2Y, 3Y and 5Y are annualised (CAGR). Hover a cell to see its source.")
-DEBT_FOOTER = ("Rows marked '· NAV' use the tracking fund's NAV (previous business day) and have "
-               "no Gap %. Bharat Bond, 10 Yr and 8-13 Yr G-Sec rows are live from Kite.")
+EQUITY_FOOTER = ("Returns shown are PRI (Price Return Index, excluding dividends) from Kite. 1Y and shorter "
+                 "are plain returns; 2Y, 3Y, 5Y, 7Y, 10Y and 15Y are annualised (CAGR). Hover a cell to see its source.")
+DEBT_FOOTER = ("Returns shown are PRI / tracking-fund NAV returns (not TRI). Rows marked '· NAV' use the "
+               "tracking fund's NAV (previous business day) and have no Gap %. Bharat Bond, 10 Yr and 8-13 Yr G-Sec rows are live PRI from Kite.")
 STATUS_ICON = {"live": "🟢", "offline": "🟡", "busy": "🟡", "error": "🔴"}
 COL_WIDTHS = [140, 280, 0, 0] + [85] * (len(COLUMNS) - 4)
 CATEGORIES = ["Broad Market", "Sector", "Thematic", "Strategy / Factor"]

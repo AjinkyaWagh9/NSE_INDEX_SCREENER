@@ -72,6 +72,23 @@ def test_daily_bars_token_error_is_not_retried():
         c.daily_bars(1, date(2026, 11, 1), date(2026, 11, 20))
 
 
+def test_daily_bars_chunks_long_history_requests():
+    from datetime import timedelta
+    start = date(2011, 11, 1)
+    end = date(2026, 11, 1)
+    c, _ = client([
+        [{"date": date(2012, 1, 1), "open": 1, "close": 10}],
+        [{"date": date(2018, 1, 1), "open": 1, "close": 20}],
+        [{"date": date(2024, 1, 1), "open": 1, "close": 30}],
+    ])
+    bars = c.daily_bars(256265, start, end)
+    assert len(c.kite.calls) == 3
+    assert c.kite.calls[0][1] == start and c.kite.calls[-1][2] == end
+    assert all((call[2] - call[1]).days < 1900 for call in c.kite.calls)
+    assert c.kite.calls[1][1] == c.kite.calls[0][2] + timedelta(days=1)
+    assert [b.close for b in bars] == [10.0, 20.0, 30.0]
+
+
 def test_quote_from_tick():
     q = Quote.from_tick({"instrument_token": 256265, "last_price": 101.5,
                          "ohlc": {"open": 100.0, "close": 99.0},

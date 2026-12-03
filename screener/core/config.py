@@ -7,8 +7,8 @@ from pathlib import Path
 IST = timezone(timedelta(hours=5, minutes=30), "IST")  # India has no DST
 MARKET_OPEN = time(9, 15)
 MARKET_CLOSE = time(15, 30)
-HISTORY_MONTHS = 60          # 5 years of daily history
-HISTORY_PAD_DAYS = 7         # so the 5Y anchor has a close on or before it
+HISTORY_MONTHS = 180         # 15 years of daily history
+HISTORY_PAD_DAYS = 7         # so the 15Y anchor has a close on or before it
 MAX_ANCHOR_GAP_DAYS = 7      # a past close older than this before the target -> blank
 HIST_MIN_INTERVAL_S = 1 / 3  # Kite historical API allows ~3 requests/second
 CORE_DIR = Path(__file__).resolve().parent          # screener/core
