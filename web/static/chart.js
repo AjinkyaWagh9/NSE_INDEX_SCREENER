@@ -317,7 +317,9 @@ export function createChartPanel(mount) {
     updateSummary(visibleBars, tf[0]);
 
     if (visibleBars.length < 2) {
-      setOverlay("Not enough historical bars to plot a chart yet.");
+      setOverlay(state.source === "amfi"
+        ? "No NAV history yet. It downloads at start-up and every morning; check back in a few minutes."
+        : "No price history yet. It loads a couple of minutes after Zerodha is connected on /admin.");
       clearCanvas();
       return;
     }
@@ -739,15 +741,6 @@ export function initIndexPanel({ getScreener, getTri, renderBody = null }) {
   let panelId = null;
   let panelTrigger = null;
 
-  function fillPri(row) {
-    const items = [["1D", "day"], ["1Y", "1Y"], ["5Y", "5Y"], ["7Y", "7Y"], ["10Y", "10Y"], ["15Y", "15Y"]];
-    $("panelReturns").replaceChildren(...items.map(([label, key]) => {
-      const v = fmtPct(row.returns ? row.returns[key] : null);
-      return el("div", { class: "stat" }, el("span", { class: "stat-label", text: label }),
-        el("span", { class: `stat-value ${v.cls}`, text: v.text }));
-    }));
-  }
-
   function fillTri(tri, asOf) {
     const wrap = $("panelTriWrap");
     const keys = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y"].filter(
@@ -796,7 +789,6 @@ export function initIndexPanel({ getScreener, getTri, renderBody = null }) {
     panelTrigger = trigger;
     $("panelTitle").textContent = row.name;
     $("panelCategory").textContent = row.category;
-    fillPri(row);
     const triInfo = getTri(id, s);
     fillTri(triInfo.tri, triInfo.asOf);
     if (renderBody) {
@@ -825,7 +817,6 @@ export function initIndexPanel({ getScreener, getTri, renderBody = null }) {
 
   function onRowUpdate(row) {
     if (row.id !== panelId) return;
-    fillPri(row);
     chart.updateLive(row.id, row.latest, row.as_of);
   }
 

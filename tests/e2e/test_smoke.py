@@ -124,7 +124,7 @@ def test_admin_panel(server, page):
     panel_text = panel.inner_text()
     assert page.locator("#panel .chart-canvas").count() == 1
     assert "SBI Nifty 50 ETF" in panel_text
-    assert "Live returns (PRI)" in panel_text
+    assert "Live returns (PRI)" not in panel_text   # live PRI is in the table, not repeated here
     assert "Monthly returns (TRI)" in panel_text
     # The modal backdrop blocks real clicks on the table, so dispatch_event drives the
     # sort (and fill drives the search) to force a re-render behind the open panel.
