@@ -153,7 +153,7 @@ async function refreshStatus() {
   const s = await api("/api/admin/status");
   const k = s.kite;
   $("kiteState").textContent = k.connected ? `Connected as ${k.kite_user_id}` : "Not connected today";
-  $("kiteState").className = `big ${k.connected ? "pos" : "neg"}`;
+  $("kiteState").className = `conn-state ${k.connected ? "conn-on" : "conn-off"}`;
   $("kiteDetail").textContent = k.connected
     ? `Valid until ${fmtTime(k.valid_until)} · feed: ${k.feed_message || k.feed_state}`
     : "Click Connect Zerodha, then log in with your Zerodha ID, password and TOTP.";
@@ -167,9 +167,8 @@ async function refreshStatus() {
   const v = s.valuation || {};
   $("valAsOf").textContent = v.as_of || "No data yet";
   $("valSource").textContent = v.as_of
-    ? `${v.count} indices · ${v.source === "nse" ? "fetched from NSE automatically" : `uploaded by ${v.source}`}. `
-      + "Updates every evening after 6:30 pm IST."
-    : "Fetched from NSE automatically every evening after 6:30 pm IST.";
+    ? `${v.count} indices · ${v.source === "nse" ? "auto-fetched" : `uploaded by ${v.source}`} · refreshes after 6:30 pm IST`
+    : "Fetched automatically every evening after 6:30 pm IST.";
 }
 
 async function loadFunds() {

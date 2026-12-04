@@ -116,7 +116,7 @@ def test_admin_panel(server, page):
     page.click("#loginBtn")
     page.wait_for_selector("#adminView:not([hidden])")
     assert "AUM as of" in page.locator("#adminView").inner_text()
-    assert "last AUM data update" in page.locator("#adminView").inner_text()
+    assert "not live index prices" in page.locator("#adminView").inner_text()
     page.wait_for_selector("tbody tr[data-id='NIFTY 50']")
     page.click("tbody tr[data-id='NIFTY 50']")
     panel = page.locator("#panel")
