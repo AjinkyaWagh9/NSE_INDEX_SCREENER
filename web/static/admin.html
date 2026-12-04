@@ -34,85 +34,91 @@
     </form>
   </main>
 
-  <main id="adminView" class="admin-main" hidden>
-    <section class="card conn-card" aria-labelledby="connTitle">
-      <div class="conn-main">
-        <div class="conn-head">
-          <h2 id="connTitle" class="section-label">Zerodha connection</h2>
-          <span id="kiteState" class="conn-state">—</span>
+  <div id="adminView" class="admin-layout" hidden>
+    <aside id="dataSidebar" class="admin-sidebar" aria-label="Data updates">
+      <div class="sidebar-head">
+        <h2 class="section-label sidebar-title">Data updates</h2>
+        <button id="sidebarToggle" class="btn btn-ghost icon-btn" type="button" aria-expanded="true"
+                aria-controls="sidebarBody" title="Hide data updates">«</button>
+      </div>
+      <div id="sidebarBody" class="sidebar-body">
+        <div class="card data-card">
+          <div class="data-head">
+            <div>
+              <h3 class="data-title">Fund data</h3>
+              <p class="muted small">AUM &amp; monthly TRI returns · shortlist workbook (.xlsx)</p>
+            </div>
+            <span class="asof-chip">AUM as of <strong id="fundsAsOf">—</strong></span>
+          </div>
+          <form id="uploadForm" class="upload-form">
+            <input id="fileInput" class="file-input" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+            <button id="checkBtn" class="btn btn-primary" type="submit">Check file</button>
+          </form>
+          <div id="uploadPreview" class="preview" hidden></div>
+          <div class="data-foot">
+            <div class="row-gap">
+              <button id="commitBtn" class="btn btn-primary" type="button" hidden>Confirm upload</button>
+              <button id="rollbackBtn" class="btn btn-ghost" type="button" hidden>Roll back to previous</button>
+            </div>
+            <p class="muted tiny">The date is for the AUM and monthly TRI data, not live index prices.</p>
+          </div>
         </div>
-        <p id="kiteDetail" class="muted small"></p>
-        <div class="row-gap row-center">
-          <button id="connectBtn" class="btn btn-primary" type="button">Connect Zerodha</button>
-          <details class="paste">
-            <summary>Paste token instead</summary>
-            <form id="pasteForm">
-              <input id="pasteInput" class="input" type="password" placeholder="Redirected address or access token" maxlength="2048" required>
-              <button class="btn" type="submit">Connect</button>
-            </form>
-          </details>
+
+        <div class="card data-card">
+          <div class="data-head">
+            <div>
+              <h3 class="data-title">P/E &amp; P/B</h3>
+              <p class="muted small">Index valuation · NSE daily closing file (.csv)</p>
+            </div>
+            <span class="asof-chip">As of <strong id="valAsOf">—</strong></span>
+          </div>
+          <form id="valForm" class="upload-form">
+            <input id="valFile" class="file-input" type="file" accept=".csv,text/csv" required>
+            <button id="valUploadBtn" class="btn btn-primary" type="submit">Upload CSV</button>
+          </form>
+          <div class="data-foot">
+            <div class="row-gap row-center">
+              <button id="valFetchBtn" class="btn btn-ghost" type="button">Fetch from NSE now</button>
+              <span id="valSource" class="muted tiny">Fetched automatically every evening after 6:30 pm IST.</span>
+            </div>
+            <p class="muted tiny">If the automatic fetch fails, download <a id="valLink" href="https://archives.nseindia.com/content/indices/" target="_blank" rel="noopener noreferrer">the latest file from NSE</a> and upload it here.</p>
+          </div>
         </div>
       </div>
-      <dl class="facts conn-facts">
-        <dt>Last tick</dt><dd id="lastTick" class="mono">—</dd>
-        <dt>Viewers</dt><dd id="viewers" class="mono">—</dd>
-        <dt>Signed in as</dt><dd id="adminUser" class="mono">—</dd>
-      </dl>
-    </section>
-
-    <h2 class="section-label section-gap">Data updates</h2>
-    <section class="data-grid">
-      <div class="card data-card">
-        <div class="data-head">
-          <div>
-            <h3 class="data-title">Fund data</h3>
-            <p class="muted small">AUM &amp; monthly TRI returns · shortlist workbook (.xlsx)</p>
+    </aside>
+    <main class="admin-main">
+      <section class="card conn-card" aria-labelledby="connTitle">
+        <div class="conn-main">
+          <div class="conn-head">
+            <h2 id="connTitle" class="section-label">Zerodha connection</h2>
+            <span id="kiteState" class="conn-state">—</span>
           </div>
-          <span class="asof-chip">AUM as of <strong id="fundsAsOf">—</strong></span>
-        </div>
-        <form id="uploadForm" class="upload-form">
-          <input id="fileInput" class="file-input" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-          <button id="checkBtn" class="btn btn-primary" type="submit">Check file</button>
-        </form>
-        <div id="uploadPreview" class="preview" hidden></div>
-        <div class="data-foot">
-          <div class="row-gap">
-            <button id="commitBtn" class="btn btn-primary" type="button" hidden>Confirm upload</button>
-            <button id="rollbackBtn" class="btn btn-ghost" type="button" hidden>Roll back to previous</button>
-          </div>
-          <p class="muted tiny">The date is for the AUM and monthly TRI data, not live index prices.</p>
-        </div>
-      </div>
-
-      <div class="card data-card">
-        <div class="data-head">
-          <div>
-            <h3 class="data-title">P/E &amp; P/B</h3>
-            <p class="muted small">Index valuation · NSE daily closing file (.csv)</p>
-          </div>
-          <span class="asof-chip">As of <strong id="valAsOf">—</strong></span>
-        </div>
-        <form id="valForm" class="upload-form">
-          <input id="valFile" class="file-input" type="file" accept=".csv,text/csv" required>
-          <button id="valUploadBtn" class="btn btn-primary" type="submit">Upload CSV</button>
-        </form>
-        <div class="data-foot">
+          <p id="kiteDetail" class="muted small"></p>
           <div class="row-gap row-center">
-            <button id="valFetchBtn" class="btn btn-ghost" type="button">Fetch from NSE now</button>
-            <span id="valSource" class="muted tiny">Fetched automatically every evening after 6:30 pm IST.</span>
+            <button id="connectBtn" class="btn btn-primary" type="button">Connect Zerodha</button>
+            <details class="paste">
+              <summary>Paste token instead</summary>
+              <form id="pasteForm">
+                <input id="pasteInput" class="input" type="password" placeholder="Redirected address or access token" maxlength="2048" required>
+                <button class="btn" type="submit">Connect</button>
+              </form>
+            </details>
           </div>
-          <p class="muted tiny">If the automatic fetch fails, download <a id="valLink" href="https://archives.nseindia.com/content/indices/" target="_blank" rel="noopener noreferrer">the latest file from NSE</a> and upload it here.</p>
         </div>
-      </div>
-    </section>
-
-    <div id="offlineBanner" class="banner" role="status" hidden></div>
-    <div id="screener"></div>
-    <section class="card">
-      <h2 class="section-label">Recent activity</h2>
-      <ol id="auditList" class="audit"></ol>
-    </section>
-  </main>
+        <dl class="facts conn-facts">
+          <dt>Last tick</dt><dd id="lastTick" class="mono">—</dd>
+          <dt>Viewers</dt><dd id="viewers" class="mono">—</dd>
+          <dt>Signed in as</dt><dd id="adminUser" class="mono">—</dd>
+        </dl>
+      </section>
+      <div id="offlineBanner" class="banner" role="status" hidden></div>
+      <div id="screener"></div>
+      <section class="card">
+        <h2 class="section-label">Recent activity</h2>
+        <ol id="auditList" class="audit"></ol>
+      </section>
+    </main>
+  </div>
 
   <div id="backdrop" class="backdrop" hidden></div>
   <aside id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>

@@ -331,6 +331,30 @@ $("valFetchBtn").addEventListener("click", async () => {
   }
 });
 
+// ---------- data-updates sidebar ----------
+const SIDEBAR_KEY = "admin_sidebar_collapsed";
+function setSidebar(collapsed) {
+  $("dataSidebar").classList.toggle("collapsed", collapsed);
+  const btn = $("sidebarToggle");
+  btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  const narrow = window.matchMedia("(max-width: 900px)").matches;
+  btn.textContent = collapsed ? (narrow ? "▾" : "»") : (narrow ? "▴" : "«");
+  btn.title = collapsed ? "Show data updates" : "Hide data updates";
+  btn.setAttribute("aria-label", btn.title);
+}
+let sidebarCollapsed = window.matchMedia("(max-width: 900px)").matches; // phones start collapsed
+try {
+  const saved = localStorage.getItem(SIDEBAR_KEY);
+  if (saved !== null) sidebarCollapsed = saved === "1";
+} catch { /* storage blocked */ }
+setSidebar(sidebarCollapsed);
+$("sidebarToggle").addEventListener("click", () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  setSidebar(sidebarCollapsed);
+  try { localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0"); } catch { /* storage blocked */ }
+});
+window.matchMedia("(max-width: 900px)").addEventListener("change", () => setSidebar(sidebarCollapsed));
+
 // ---------- start ----------
 async function init() {
   initTheme();
