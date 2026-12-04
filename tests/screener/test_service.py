@@ -85,6 +85,15 @@ def test_refresh_amfi_and_note(svc):
     assert row.note.startswith("NAV of Proxy Fund") and "21 Nov 2026" in row.note
 
 
+def test_refresh_amfi_network_error_is_one_line_warning(svc, caplog):
+    def timeout(code):
+        raise TimeoutError("Read timed out.")
+    failed = svc.refresh_amfi(timeout)
+    assert "NIFTY SDL APR 2027" in failed
+    rec = next(r for r in caplog.records if "NIFTY SDL APR 2027" in r.getMessage())
+    assert rec.levelname == "WARNING" and rec.exc_info is None and "timed out" in rec.getMessage()
+
+
 def test_live_quote_drives_row_only_when_from_today(svc):
     svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 20), 99.0, 100.0)], "kite")
     stale = Quote(1, 105.0, 104.0, 100.0, datetime(2026, 11, 20, 15, 29))

@@ -41,12 +41,13 @@ class StubKite:
 class StubService:
     def __init__(self, fail_amfi=False):
         self.amfi, self.closes, self.fail_amfi = 0, 0, fail_amfi
+        self.partial = []  # index ids refresh_amfi reports as failed (others succeeded)
 
     def refresh_amfi(self, fetch):
         self.amfi += 1
         if self.fail_amfi:
             raise RuntimeError("AMFI down")
-        return []
+        return list(self.partial)
 
     def capture_closes(self, now):
         self.closes += 1
@@ -279,3 +280,20 @@ def test_amfi_skipped_while_earlier_worker_still_running():
     now.dt = at(7, 15)
     run(jobs)
     assert svc.amfi == 1 and not jobs._amfi_failed and changed == [1]
+
+
+def test_amfi_partial_failure_is_retried_in_15_minutes():
+    # One scheme timing out must not leave its row empty until tomorrow's 08:00 run.
+    now = Now(at(7, 0))
+    svc = StubService()
+    svc.partial = ["NIFTY G-SEC SEP 2027"]
+    jobs, _, _, _, _, changed = make(now, service=svc)
+    run(jobs)
+    assert svc.amfi == 1 and jobs._amfi_failed and changed == [1]  # the others did refresh
+    svc.partial = []
+    now.dt = at(7, 15)
+    run(jobs)
+    assert svc.amfi == 2 and not jobs._amfi_failed and changed == [1, 1]
+    now.dt = at(7, 45)
+    run(jobs)
+    assert svc.amfi == 2

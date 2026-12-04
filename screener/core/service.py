@@ -99,6 +99,9 @@ class ScreenerService:
             try:
                 self.store.upsert_bars(info.id, fetch(info.nav_scheme_code), "amfi")
                 self._bars.pop(info.id, None)
+            except OSError as e:  # network trouble (requests errors are OSErrors): no traceback needed
+                log.warning("AMFI refresh failed for %s: %s", info.id, e)
+                failed.append(info.id)
             except Exception:  # noqa: BLE001
                 log.exception("AMFI refresh failed for %s", info.id)
                 failed.append(info.id)

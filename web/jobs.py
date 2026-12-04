@@ -63,26 +63,30 @@ class Jobs:
             return
         self._amfi_last = now
         try:
-            ran = await self._to_thread(self._refresh_amfi_locked)
+            failed = await self._to_thread(self._refresh_amfi_locked)
         except BaseException:  # includes the cancellation from a job timeout
             self._amfi_failed = True
             raise
-        if not ran:
+        if failed is None:
             log.warning("AMFI refresh skipped: an earlier refresh is still running")
             self._amfi_failed = True  # retry after AMFI_RETRY_EVERY
             return
-        self._amfi_failed = False
         self._on_data_changed()
+        # Retry soon if any index failed; ones that succeeded are served from the NAV cache.
+        self._amfi_failed = bool(failed)
+        if failed:
+            log.warning("AMFI refresh: %d index(es) failed (%s); retrying in %d min", len(failed),
+                        ", ".join(failed[:5]), AMFI_RETRY_EVERY.seconds // 60)
 
-    def _refresh_amfi_locked(self) -> bool:
-        """Runs on the worker thread. Returns False without refreshing if another refresh holds the lock."""
+    def _refresh_amfi_locked(self) -> Optional[list]:
+        """Runs on the worker thread. Returns the failed index ids, or None without refreshing
+        if another refresh holds the lock."""
         if not _AMFI_LOCK.acquire(blocking=False):
-            return False
+            return None
         try:
-            self._service.refresh_amfi(self._amfi_fetch)
+            return list(self._service.refresh_amfi(self._amfi_fetch) or [])
         finally:
             _AMFI_LOCK.release()
-        return True
 
     async def _expiry(self, now: datetime) -> None:
         await self._to_thread(self._kite.expire_if_needed)

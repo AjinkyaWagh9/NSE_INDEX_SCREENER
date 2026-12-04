@@ -14,15 +14,31 @@ MFAPI_URL = "https://api.mfapi.in/mf/{code}"
 SPLIT_LOW, SPLIT_HIGH = 0.55, 1.8   # one-day NAV ratios outside this band = unit split/merge
 
 
+def _get(code: int, session):
+    """GET with one retry: mfapi.in times out now and then."""
+    for attempt in range(2):
+        try:
+            r = (session or requests).get(MFAPI_URL.format(code=code), timeout=20)
+            r.raise_for_status()
+            return r.json()
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt:
+                raise
+            time.sleep(2)
+
+
 def _payload(code: int, cache_dir: Path, max_age_days: float, session) -> dict:
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / f"{code}.json"
     if path.exists() and (time.time() - path.stat().st_mtime) < max_age_days * 86400:
         return json.loads(path.read_text())
-    r = (session or requests).get(MFAPI_URL.format(code=code), timeout=30)
-    r.raise_for_status()
-    payload = r.json()
+    try:
+        payload = _get(code, session)
+    except (requests.Timeout, requests.ConnectionError):
+        if path.exists():  # an older NAV history beats an empty row
+            return json.loads(path.read_text())
+        raise
     path.write_text(json.dumps(payload))
     return payload
 
