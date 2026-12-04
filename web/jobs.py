@@ -16,6 +16,8 @@ FEED_DOWN_AFTER = timedelta(minutes=10)
 RESTORE_EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(hours=1)
 AMFI_RETRY_EVERY = timedelta(minutes=15)
+VALUATION_READY = dtime(18, 30)        # NSE's daily index closing file is out by this time
+VALUATION_RETRY_EVERY = timedelta(hours=1)
 JOB_TIMEOUT = 120  # seconds per job per tick
 # A timed-out AMFI worker keeps running; this stops a retry from overlapping it.
 _AMFI_LOCK = threading.Lock()
@@ -23,10 +25,13 @@ _AMFI_LOCK = threading.Lock()
 
 class Jobs:
     def __init__(self, service, kite, auth, alerts, amfi_fetch, *, on_data_changed: Callable[[], None],
-                 clock: Callable[[], datetime] = now_ist, to_thread=asyncio.to_thread):
+                 clock: Callable[[], datetime] = now_ist, to_thread=asyncio.to_thread,
+                 valuation=None, valuation_fetch: Optional[Callable] = None):
         self._service, self._kite, self._auth, self._alerts = service, kite, auth, alerts
         self._amfi_fetch, self._on_data_changed = amfi_fetch, on_data_changed
         self._clock, self._to_thread = clock, to_thread
+        self._valuation, self._valuation_fetch = valuation, valuation_fetch
+        self._valuation_last: Optional[datetime] = None
         self._amfi_last: Optional[datetime] = None
         self._amfi_failed = False
         self._restore_last: Optional[datetime] = None
@@ -36,7 +41,9 @@ class Jobs:
     async def tick(self) -> None:
         now = self._clock()
         # Session jobs first so a slow AMFI download never delays restore-on-boot.
-        for job in (self._expiry, self._restore, self._amfi, self._closes, self._alerts_job, self._cleanup):
+        # P/E-P/B before AMFI: it is one or two requests, AMFI can take minutes on a cold start.
+        for job in (self._expiry, self._restore, self._valuation_job, self._amfi, self._closes,
+                    self._alerts_job, self._cleanup):
             try:
                 # On timeout wait_for cancels the await, but a to_thread worker cannot be interrupted and
                 # keeps running in the background until it finishes; that is acceptable here.
@@ -121,6 +128,33 @@ class Jobs:
                                     f"({self._kite.feed_message}).")
         else:
             self._not_live_since = None
+
+    @staticmethod
+    def expected_valuation_day(now: datetime):
+        """The latest trading day whose closing file should be out: today after 18:30, else the
+        previous weekday. (Holidays just mean an extra hourly try that finds nothing newer.)"""
+        d = now.date() if now.time() >= VALUATION_READY else now.date() - timedelta(days=1)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
+        return d
+
+    async def _valuation_job(self, now: datetime) -> None:
+        if self._valuation is None or self._valuation_fetch is None:
+            return
+        if self._valuation_last is not None and now - self._valuation_last < VALUATION_RETRY_EVERY:
+            return
+        cur = self._valuation.current()
+        if self._valuation_last is not None and cur is not None and cur.as_of >= self.expected_valuation_day(now):
+            return
+        self._valuation_last = now
+        try:
+            snap = await self._to_thread(self._valuation_fetch, now.date())
+        except Exception as e:  # noqa: BLE001 - network/blocked: the admin can upload the CSV instead
+            log.warning("P/E-P/B fetch from NSE failed (%s); retrying in 1 h. "
+                        "Upload the CSV on /admin if this keeps failing.", e)
+            return
+        if self._valuation.save_if_newer(snap):
+            log.info("P/E-P/B updated from NSE (as of %s)", snap.as_of)
 
     async def _cleanup(self, now: datetime) -> None:
         if self._cleanup_last is None or now - self._cleanup_last >= CLEANUP_EVERY:

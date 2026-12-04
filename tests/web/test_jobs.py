@@ -297,3 +297,53 @@ def test_amfi_partial_failure_is_retried_in_15_minutes():
     now.dt = at(7, 45)
     run(jobs)
     assert svc.amfi == 2
+
+
+class StubValuation:
+    def __init__(self):
+        self.snap = None
+
+    def current(self):
+        return self.snap
+
+    def save_if_newer(self, snap):
+        if self.snap is not None and self.snap.as_of >= snap.as_of:
+            return False
+        self.snap = snap
+        return True
+
+
+def test_valuation_fetched_at_boot_then_after_1830_retrying_hourly():
+    from datetime import date
+    from web.valuation import ValuationSnapshot
+    now = Now(datetime(2026, 12, 4, 9, 0))         # Friday morning
+    fetched, avail = [], {"day": date(2026, 12, 3)}
+
+    def fetch(today):
+        fetched.append(now.dt)
+        if avail["day"] is None:
+            raise ConnectionError("NSE blocked")
+        return ValuationSnapshot(avail["day"], "nse", {})
+
+    val = StubValuation()
+    jobs, *_ = make(now)
+    jobs._valuation, jobs._valuation_fetch = val, fetch
+    run(jobs)
+    assert len(fetched) == 1 and val.snap.as_of == date(2026, 12, 3)     # boot fetch
+    now.dt = datetime(2026, 12, 4, 15, 0)
+    run(jobs)
+    assert len(fetched) == 1                                              # up to date until 18:30
+    now.dt = datetime(2026, 12, 4, 18, 40)
+    avail["day"] = None
+    run(jobs)
+    assert len(fetched) == 2                                              # failed (blocked)
+    now.dt = datetime(2026, 12, 4, 19, 10)
+    run(jobs)
+    assert len(fetched) == 2                                              # waits an hour
+    now.dt = datetime(2026, 12, 4, 19, 41)
+    avail["day"] = date(2026, 12, 4)
+    run(jobs)
+    assert len(fetched) == 3 and val.snap.as_of == date(2026, 12, 4)
+    now.dt = datetime(2026, 12, 6, 12, 0)                                 # Sunday: Friday is latest
+    run(jobs)
+    assert len(fetched) == 3

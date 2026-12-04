@@ -1,10 +1,11 @@
-"""Pure-ASGI guard for the fund upload: reject before Starlette spools a body to disk."""
+"""Pure-ASGI guard for admin file uploads: reject before Starlette spools a body to disk."""
 import asyncio
 from starlette.requests import cookie_parser
 
 from web.deps import SESSION_COOKIE
 
 UPLOAD_PATH = "/api/admin/funds/preview"
+UPLOAD_PATHS = {UPLOAD_PATH, "/api/admin/valuation/upload"}
 UPLOAD_BODY_LIMIT = 6 * 1024 * 1024
 
 
@@ -21,7 +22,7 @@ class UploadGuard:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != UPLOAD_PATH:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in UPLOAD_PATHS:
             return await self.app(scope, receive, send)
         headers = {k.lower(): v for k, v in scope["headers"]}
         sid = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(SESSION_COOKIE)

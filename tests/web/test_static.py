@@ -42,3 +42,13 @@ def test_ui_includes_pri_disclaimer_long_periods_tri_tab_and_aum_date_note():
     assert 'id="panelChart"' in admin_html and 'id="panelChart"' in index_html
     assert "10 DMA" in chart_js and "21 DMA" in chart_js
     assert "style=" not in chart_js
+
+
+def test_side_panel_has_valuation_section_and_admin_has_csv_upload():
+    admin_html = (STATIC / "admin.html").read_text(encoding="utf-8")
+    index_html = (STATIC / "index.html").read_text(encoding="utf-8")
+    chart_js = (STATIC / "chart.js").read_text(encoding="utf-8")
+    assert 'id="panelValWrap"' in admin_html and 'id="panelValWrap"' in index_html
+    assert "/api/valuation?id=" in chart_js
+    assert 'id="valForm"' in admin_html and 'id="valFetchBtn"' in admin_html
+    assert admin_html.count("<div") == admin_html.count("</div>")

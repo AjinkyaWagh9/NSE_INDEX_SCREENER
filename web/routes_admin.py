@@ -9,10 +9,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from screener.core.config import now_ist
 from web.auth import AuthError, Session
 from web.deps import SESSION_COOKIE, client_ip, get_ctx, require_admin, require_csrf
 from web.funds import MAX_UPLOAD_BYTES, SheetError, diff_snapshots, parse_sheet
 from web.kite_session import KiteLoginError
+from web.valuation import MAX_CSV_BYTES, ValuationError, parse_csv
 
 STATIC = Path(__file__).resolve().parent / "static"
 UPLOAD_TTL_S = 15 * 60
@@ -73,7 +75,8 @@ def admin_status(request: Request, s: Session = Depends(require_admin)):
     ctx = get_ctx(request)
     current = ctx.funds.current()
     return {"kite": ctx.kite.status(), "viewers": ctx.broadcaster.client_count,
-            "funds_as_of": current.as_of if current else None, "has_previous_funds": ctx.funds.has_previous()}
+            "funds_as_of": current.as_of if current else None, "has_previous_funds": ctx.funds.has_previous(),
+            "valuation": ctx.valuation.status()}
 
 
 @router.post("/api/admin/kite/start")
@@ -162,3 +165,35 @@ def funds_rollback(request: Request, s: Session = Depends(require_csrf)):
 @router.get("/api/admin/audit")
 def audit(request: Request, s: Session = Depends(require_admin)):
     return get_ctx(request).db.recent_audit(50)
+
+
+# ---------- P/E, P/B (NSE daily index closing CSV) ----------
+@router.post("/api/admin/valuation/upload")
+async def valuation_upload(request: Request, file: UploadFile = File(...), s: Session = Depends(require_csrf)):
+    ctx = get_ctx(request)
+    data = await file.read(MAX_CSV_BYTES + 1)
+    try:
+        snap = await asyncio.to_thread(parse_csv, data, ctx.universe, s.username)
+    except ValuationError as e:
+        return JSONResponse({"ok": False, "errors": e.errors}, status_code=422)
+    ctx.valuation.save(snap)
+    as_of = snap.as_of.strftime("%d %b %Y")
+    ctx.db.audit("valuation_upload", s.username, client_ip(request), f"as of {as_of}, {len(snap.values)} indices")
+    return {"ok": True, "as_of": as_of, "count": len(snap.values)}
+
+
+@router.post("/api/admin/valuation/fetch")
+async def valuation_fetch(request: Request, s: Session = Depends(require_csrf)):
+    """'Fetch from NSE now' button. Keeps the stored data if NSE has nothing newer."""
+    ctx = get_ctx(request)
+    try:
+        snap = await asyncio.to_thread(ctx.valuation_fetch, now_ist().date())
+    except ValuationError as e:
+        raise HTTPException(status_code=502, detail=e.errors[0]) from e
+    except Exception as e:  # noqa: BLE001 - network trouble / NSE blocking the server
+        raise HTTPException(status_code=502, detail="Couldn't download from NSE (it may block this server). "
+                                                    "Upload the CSV instead.") from e
+    updated = ctx.valuation.save_if_newer(snap)
+    if updated:
+        ctx.db.audit("valuation_fetch", s.username, client_ip(request), f"as of {snap.as_of:%d %b %Y}")
+    return {"ok": True, "updated": updated, **ctx.valuation.status()}

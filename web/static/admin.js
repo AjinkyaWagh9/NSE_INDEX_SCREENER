@@ -164,6 +164,12 @@ async function refreshStatus() {
   $("viewers").textContent = String(s.viewers);
   $("fundsAsOf").textContent = s.funds_as_of || "No data uploaded";
   $("rollbackBtn").hidden = !s.has_previous_funds;
+  const v = s.valuation || {};
+  $("valAsOf").textContent = v.as_of || "No data yet";
+  $("valSource").textContent = v.as_of
+    ? `${v.count} indices · ${v.source === "nse" ? "fetched from NSE automatically" : `uploaded by ${v.source}`}. `
+      + "Updates every evening after 6:30 pm IST."
+    : "Fetched from NSE automatically every evening after 6:30 pm IST.";
 }
 
 async function loadFunds() {
@@ -276,6 +282,53 @@ $("rollbackBtn").addEventListener("click", async () => {
     await Promise.all([loadFunds(), refreshStatus(), loadAudit(), screener ? screener.reloadTri() : null]);
   } catch (err) {
     handleError(err);
+  }
+});
+
+// ---------- P/E & P/B ----------
+function latestWeekdayLink() {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000);  // IST date
+  if (d.getUTCHours() < 19) d.setUTCDate(d.getUTCDate() - 1);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+  const p = (n) => String(n).padStart(2, "0");
+  return `https://archives.nseindia.com/content/indices/ind_close_all_${p(d.getUTCDate())}${p(d.getUTCMonth() + 1)}${d.getUTCFullYear()}.csv`;
+}
+$("valLink").href = latestWeekdayLink();
+
+$("valForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = $("valFile").files[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  $("valUploadBtn").disabled = true;
+  try {
+    const r = await api("/api/admin/valuation/upload", { method: "POST", form });
+    notice(`P/E & P/B updated for ${r.count} indices (as of ${r.as_of}).`);
+    $("valFile").value = "";
+    await Promise.all([refreshStatus(), loadAudit()]);
+  } catch (err) {
+    if (err instanceof ApiError && err.data && err.data.errors) notice(err.data.errors[0], "error");
+    else handleError(err);
+  } finally {
+    $("valUploadBtn").disabled = false;
+  }
+});
+
+$("valFetchBtn").addEventListener("click", async () => {
+  const btn = $("valFetchBtn");
+  btn.disabled = true;
+  btn.textContent = "Fetching…";
+  try {
+    const r = await api("/api/admin/valuation/fetch", { method: "POST" });
+    notice(r.updated ? `P/E & P/B updated from NSE (as of ${r.as_of}).`
+      : `Already up to date (as of ${r.as_of}).`);
+    await Promise.all([refreshStatus(), loadAudit()]);
+  } catch (err) {
+    handleError(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Fetch from NSE now";
   }
 });
 

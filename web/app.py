@@ -4,7 +4,7 @@ import functools
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -30,6 +30,8 @@ from web.reactor_thread import ReactorFeed
 from web.rows import make_row_builder
 from web.settings import Settings
 from web.upload_guard import UploadGuard
+from web.valuation import ValuationStore
+from web.valuation import fetch_latest as fetch_valuation
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).resolve().parent / "static"
@@ -59,7 +61,7 @@ def _bootstrap_admin(settings: Settings, auth: AuthService, db: Database) -> Non
 
 
 def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
-               start_background: bool = True) -> FastAPI:
+               start_background: bool = True, valuation_fetch: Optional[Callable] = None) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     universe = load_universe()
     store = BarStore(settings.data_dir / "screener.db")
@@ -67,6 +69,10 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
     db = Database(settings.data_dir / "app.db")
     auth = AuthService(db)
     funds = FundsStore(db)
+    valuation = ValuationStore(db)
+    if valuation_fetch is None:
+        def valuation_fetch(today):
+            return fetch_valuation(today, universe)
     broadcaster = Broadcaster(make_row_builder(service), now_str=lambda: now_ist().strftime("%H:%M:%S"))
     kite_kwargs = dict(kite_kwargs or {})
     # Production LiveFeed runs start()/stop() on one long-lived reactor thread (see web/reactor_thread.py).
@@ -76,8 +82,9 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
     alerts = Alerts(settings.alert_sns_topic_arn, settings.aws_region)
     nav_cache = settings.data_dir / "nav_cache"
     jobs = Jobs(service, kite, auth, alerts, amfi_fetch=lambda code: fetch_nav_bars(code, nav_cache),
-                on_data_changed=broadcaster.mark_all)
-    ctx = AppState(settings, universe, service, db, auth, funds, broadcaster, kite, jobs, LoginRateLimiter())
+                on_data_changed=broadcaster.mark_all, valuation=valuation, valuation_fetch=valuation_fetch)
+    ctx = AppState(settings, universe, service, db, auth, funds, broadcaster, kite, jobs, LoginRateLimiter(),
+                   valuation=valuation, valuation_fetch=valuation_fetch)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

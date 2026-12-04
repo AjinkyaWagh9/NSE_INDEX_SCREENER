@@ -46,6 +46,15 @@ async def history(request: Request, id: str):
         raise HTTPException(status_code=404, detail="Unknown index") from e
 
 
+@router.get("/api/valuation")
+async def valuation(request: Request, id: str):
+    """P/E, P/B and dividend yield of one index (side panel)."""
+    ctx = get_ctx(request)
+    if id not in {i.id for i in ctx.universe}:
+        raise HTTPException(status_code=404, detail="Unknown index")
+    return JSONResponse(ctx.valuation.for_index(id), headers={"Cache-Control": "no-cache"})
+
+
 @router.get("/api/status")
 async def status(request: Request):
     return get_ctx(request).broadcaster.status

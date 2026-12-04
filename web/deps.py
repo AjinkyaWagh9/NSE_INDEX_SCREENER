@@ -21,6 +21,8 @@ class AppState:
     jobs: object
     login_limiter: object
     pending_uploads: dict = field(default_factory=dict)
+    valuation: object = None          # web.valuation.ValuationStore
+    valuation_fetch: object = None    # callable(today) -> ValuationSnapshot
 
 
 def get_ctx(request: Request) -> AppState:

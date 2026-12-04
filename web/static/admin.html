@@ -79,6 +79,21 @@
           <button id="rollbackBtn" class="btn" type="button" hidden>Roll back to previous</button>
         </div>
       </div>
+      <div class="card card-compact">
+        <div class="card-head">
+          <h2>P/E &amp; P/B (daily)</h2>
+          <span class="muted small">As of <strong id="valAsOf">—</strong></span>
+        </div>
+        <p id="valSource" class="muted small">Fetched from NSE automatically every evening after 6:30 pm IST.</p>
+        <form id="valForm" class="upload-form">
+          <input id="valFile" class="file-input" type="file" accept=".csv,text/csv" required>
+          <button id="valUploadBtn" class="btn" type="submit">Upload CSV</button>
+        </form>
+        <p class="muted small">If the automatic fetch fails, download <a id="valLink" href="https://archives.nseindia.com/content/indices/" target="_blank" rel="noopener noreferrer">NSE's index closing file</a> (ind_close_all_DDMMYYYY.csv) and upload it here.</p>
+        <div class="row-gap">
+          <button id="valFetchBtn" class="btn" type="button">Fetch from NSE now</button>
+        </div>
+      </div>
     </section>
     <div id="offlineBanner" class="banner" role="status" hidden></div>
     <div id="screener"></div>
@@ -101,6 +116,13 @@
         <span class="muted small">Excludes dividends</span>
       </div>
       <div id="panelReturns" class="stats"></div>
+    </div>
+    <div id="panelValWrap" class="panel-returns-wrap" hidden>
+      <div class="panel-returns-head">
+        <h3>Valuation</h3>
+        <span id="panelValAsOf" class="muted small"></span>
+      </div>
+      <div id="panelVal" class="stats"></div>
     </div>
     <div id="panelTriWrap" class="panel-returns-wrap" hidden>
       <div class="panel-returns-head">

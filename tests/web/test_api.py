@@ -15,7 +15,7 @@ from web.settings import Settings
 PW = "correct horse battery"
 
 
-def build(tmp_path, extra=None):
+def build(tmp_path, extra=None, valuation_fetch=None):
     fk = FakeKite()
     fk.sessions["rt1"] = ("acc1", "AB1234")
     fk.valid["acc1"] = "AB1234"
@@ -24,7 +24,7 @@ def build(tmp_path, extra=None):
     app = create_app(Settings.from_env(env),
                      kite_kwargs=dict(kite_factory=fk.kite_factory, client_factory=fk.client_factory,
                                       feed_factory=fk.feed_factory, run_in_thread=lambda fn: fn()),
-                     start_background=False)
+                     start_background=False, valuation_fetch=valuation_fetch)
     return app, fk
 
 
@@ -109,6 +109,7 @@ ADMIN_ENDPOINTS = [
     ("get", "/api/admin/audit"), ("post", "/api/admin/logout"), ("post", "/api/admin/kite/start"),
     ("post", "/api/admin/kite/token"), ("post", "/api/admin/funds/preview"),
     ("post", "/api/admin/funds/commit"), ("post", "/api/admin/funds/rollback"),
+    ("post", "/api/admin/valuation/upload"), ("post", "/api/admin/valuation/fetch"),
 ]
 
 
@@ -330,3 +331,58 @@ def test_admin_bootstrap_never_logs_password(tmp_path, caplog):
         pass
     assert "Created admin 'boss'" in caplog.text
     assert "bootstrap password 1" not in caplog.text
+
+
+# ---------- P/E, P/B ----------
+from datetime import date as _date  # noqa: E402
+
+from tests.web.test_valuation import csv_bytes  # noqa: E402
+from web.valuation import ValuationError, ValuationSnapshot  # noqa: E402
+
+
+def test_valuation_public_endpoint(env):
+    r = env.client.get("/api/valuation", params={"id": "NIFTY 50"})
+    assert r.status_code == 200 and r.json() == {"id": "NIFTY 50", "as_of": None, "pe": None, "pb": None,
+                                                 "dy": None}
+    assert env.client.get("/api/valuation", params={"id": "NOPE"}).status_code == 404
+
+
+def test_valuation_upload_by_admin(env):
+    h = {"X-CSRF-Token": login(env)}
+    r = env.client.post("/api/admin/valuation/upload", files={"file": ("ind.csv", csv_bytes(), "text/csv")},
+                        headers=h)
+    assert r.json() == {"ok": True, "as_of": "03 Dec 2026", "count": 2}
+    v = env.client.get("/api/valuation", params={"id": "NIFTY 50"}).json()
+    assert (v["pe"], v["pb"], v["dy"], v["as_of"]) == (20.89, 3.15, 1.33, "03 Dec 2026")
+    assert env.client.get("/api/admin/status").json()["valuation"] == {
+        "as_of": "03 Dec 2026", "source": "admin", "count": 2}
+    assert "valuation_upload" in [a["event"] for a in env.client.get("/api/admin/audit").json()]
+    bad = env.client.post("/api/admin/valuation/upload", files={"file": ("x.csv", b"a,b\n1,2", "text/csv")},
+                          headers=h)
+    assert bad.status_code == 422 and not bad.json()["ok"]
+
+
+def test_valuation_upload_big_body_rejected_before_parsing(env):
+    h = {"X-CSRF-Token": login(env)}
+    big = b"0" * (7 * 1024 * 1024)
+    r = env.client.post("/api/admin/valuation/upload", files={"file": ("a.csv", big)}, headers=h)
+    assert r.status_code == 413
+
+
+def test_valuation_fetch_now(tmp_path):
+    calls = []
+
+    def fetch(today):
+        calls.append(today)
+        if len(calls) == 1:
+            return ValuationSnapshot(_date(2026, 12, 3), "nse", {"NIFTY 50": {"pe": 20.0, "pb": 3.0, "dy": 1.0}})
+        raise ValuationError(["No closing file found in the last 7 days"])
+
+    app, _ = build(tmp_path, valuation_fetch=fetch)
+    with TestClient(app, base_url="https://testserver") as client:
+        env = SimpleNamespace(client=client, ctx=app.state.ctx)
+        h = {"X-CSRF-Token": login(env)}
+        r = client.post("/api/admin/valuation/fetch", headers=h).json()
+        assert r["ok"] and r["updated"] and r["as_of"] == "03 Dec 2026" and r["source"] == "nse"
+        r2 = client.post("/api/admin/valuation/fetch", headers=h)
+        assert r2.status_code == 502 and "No closing file" in r2.json()["detail"]

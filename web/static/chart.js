@@ -766,6 +766,28 @@ export function initIndexPanel({ getScreener, getTri, renderBody = null }) {
     }));
   }
 
+  function fmtRatio(v, suffix = "") {
+    return v === null || v === undefined ? "—" : `${Number(v).toFixed(2)}${suffix}`;
+  }
+
+  // P/E, P/B, dividend yield from NSE's daily closing file (equity indices only).
+  async function fillValuation(id) {
+    const wrap = $("panelValWrap");
+    wrap.hidden = true;
+    let v = null;
+    try {
+      const res = await fetch(`/api/valuation?id=${encodeURIComponent(id)}`);
+      if (res.ok) v = await res.json();
+    } catch { /* offline: leave the section hidden */ }
+    if (panelId !== id || !v || [v.pe, v.pb, v.dy].every((x) => x === null || x === undefined)) return;
+    $("panelValAsOf").textContent = v.as_of ? `NSE · as of ${v.as_of}` : "";
+    $("panelVal").replaceChildren(...[["P/E", fmtRatio(v.pe)], ["P/B", fmtRatio(v.pb)],
+      ["Div Yield", fmtRatio(v.dy, "%")]].map(([label, text]) => el("div", { class: "stat" },
+      el("span", { class: "stat-label", text: label }),
+      el("span", { class: "stat-value mono", text })))); // neutral colour: not a gain or loss
+    wrap.hidden = false;
+  }
+
   function open(id, trigger) {
     const s = getScreener();
     const row = s && s.getRow(id);
@@ -785,6 +807,7 @@ export function initIndexPanel({ getScreener, getTri, renderBody = null }) {
     $("panel").hidden = false;
     $("backdrop").hidden = false;
     chart.load(id);
+    fillValuation(id);
     $("panelClose").focus();
   }
 

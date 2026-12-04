@@ -292,6 +292,7 @@ tr.row-clickable .cell-name::after { content: " ▸"; color: var(--text-muted); 
   font: inherit; font-size: .7rem; font-weight: 600; cursor: pointer;
 }
 .chart-reset-btn:hover { background: var(--bg-th); }
+.card a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .chart-hint { margin: 0; font-size: .68rem; text-align: right; }
 @media (hover: none) { .chart-hint { display: none; } }
 .chart-overlay-msg {
