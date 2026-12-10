@@ -2,12 +2,13 @@
 import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
 from screener.core.config import today_ist
 from web.broadcaster import CLOSE
 from web.deps import get_ctx
+from web.export import export_returns
 from web.funds import public_tri_payload
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -34,6 +35,46 @@ async def rows(request: Request):
 async def tri_rows(request: Request):
     ctx = get_ctx(request)
     return JSONResponse(public_tri_payload(ctx.funds.current(), ctx.universe))
+
+
+@router.get("/api/export")
+async def export_data(
+    request: Request,
+    format: str = Query("csv"),
+    mode: str = Query("pri"),
+    tab: str = Query("All"),
+    tri_category: str = Query("All Categories"),
+    q: str = Query("", max_length=200),
+    sort: str = Query("1Y", max_length=32),
+    asc: bool = Query(False),
+):
+    ctx = get_ctx(request)
+    pri_rows = ctx.broadcaster.snapshot()
+    tri_payload = public_tri_payload(ctx.funds.current(), ctx.universe)
+    try:
+        body, media_type, filename = await asyncio.to_thread(
+            export_returns,
+            pri_rows,
+            tri_payload,
+            fmt=format,
+            mode=mode,
+            tab=tab,
+            tri_category=tri_category,
+            q=q,
+            sort=sort,
+            asc=asc,
+            as_date=today_ist(),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/api/history")

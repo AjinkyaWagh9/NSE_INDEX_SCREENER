@@ -52,3 +52,12 @@ def test_side_panel_has_valuation_section_and_admin_has_csv_upload():
     assert "/api/valuation?id=" in chart_js
     assert 'id="valForm"' in admin_html and 'id="valFetchBtn"' in admin_html
     assert admin_html.count("<div") == admin_html.count("</div>")
+
+
+def test_ui_includes_export_menu():
+    app_js = (STATIC / "app.js").read_text(encoding="utf-8")
+    app_css = (STATIC / "app.css").read_text(encoding="utf-8")
+    assert "/api/export" in app_js
+    assert "Download CSV" in app_js
+    assert "Download Excel" in app_js
+    assert ".export-menu" in app_css

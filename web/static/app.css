@@ -111,7 +111,22 @@ h3 { font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color:
 .tab-btn-tri.active { border-radius: 6px; border-left-color: transparent; }
 .filter-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 240px; justify-content: flex-end; }
 .tri-cat { width: auto; min-width: 150px; }
-.search { max-width: 360px; flex: 1 1 220px; }
+.search { max-width: 360px; flex: 1 1 180px; }
+.export-wrap { position: relative; flex-shrink: 0; }
+.export-btn { white-space: nowrap; }
+.export-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 240px; padding: 6px;
+  border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-panel);
+  box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 2px;
+}
+.export-item {
+  width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-body); font: inherit; font-size: .86rem; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+}
+.export-item:hover, .export-item:focus-visible {
+  background: var(--bg-row-hover); color: var(--text-title); outline: none;
+}
 .disclaimer-bar {
   margin-bottom: 10px; padding: 8px 12px; border-radius: 6px;
   background: var(--bg-panel); border: 1px solid var(--border-panel);

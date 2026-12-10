@@ -91,6 +91,66 @@ export function createScreener({ mount, onRowClick = null }) {
     class: "input search", type: "search", placeholder: "Search index…", "aria-label": "Search index",
     oninput: (e) => { state.query = e.target.value.trim().toLowerCase(); render(); },
   });
+  const exportBtn = el("button", {
+    class: "btn export-btn", type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+    text: "Export ▾",
+  });
+  const exportMenu = el("div", { class: "export-menu", role: "menu", hidden: true });
+  const exportWrap = el("div", { class: "export-wrap" }, exportBtn, exportMenu);
+  function closeExportMenu() {
+    exportMenu.hidden = true;
+    exportBtn.setAttribute("aria-expanded", "false");
+  }
+  function exportUrl(format, modeOverride = null) {
+    const s = currentSort();
+    const mode = modeOverride || (isTri() ? "tri" : "pri");
+    const params = new URLSearchParams({
+      format,
+      mode,
+      tab: state.tab,
+      tri_category: state.triCategory,
+      q: state.query,
+      sort: s.col,
+      asc: s.asc ? "true" : "false",
+    });
+    return `/api/export?${params.toString()}`;
+  }
+  function downloadExport(format, modeOverride = null) {
+    closeExportMenu();
+    const a = el("a", { href: exportUrl(format, modeOverride), download: "" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+  exportMenu.append(
+    el("button", {
+      class: "export-item", type: "button", role: "menuitem",
+      text: "Download CSV (current view)",
+      onclick: () => downloadExport("csv"),
+    }),
+    el("button", {
+      class: "export-item", type: "button", role: "menuitem",
+      text: "Download Excel .xlsx (current view)",
+      onclick: () => downloadExport("xlsx"),
+    }),
+    el("button", {
+      class: "export-item", type: "button", role: "menuitem",
+      text: "Download Excel .xlsx (all tabs: PRI & TRI)",
+      onclick: () => downloadExport("xlsx", "all"),
+    }),
+  );
+  exportBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = exportMenu.hidden;
+    exportMenu.hidden = !open;
+    exportBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.addEventListener("click", (e) => {
+    if (!exportWrap.contains(e.target)) closeExportMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !exportMenu.hidden) closeExportMenu();
+  });
   const sortIcons = new Map();
   const headRow = el("tr");
   const tbody = el("tbody");
@@ -100,7 +160,7 @@ export function createScreener({ mount, onRowClick = null }) {
   mount.replaceChildren(
     el("section", { class: "filter-bar" },
       el("div", { class: "tabs", role: "tablist" }, ...tabButtons),
-      el("div", { class: "filter-controls" }, triCatSelect, search)),
+      el("div", { class: "filter-controls" }, triCatSelect, search, exportWrap)),
     disclaimerBar,
     el("div", { class: "table-wrap" }, el("table", { class: "screener" }, el("thead", {}, headRow), tbody)),
     el("footer", { class: "footer-bar" }, footNote, rowCount),
