@@ -18,6 +18,7 @@
     <div class="header-actions">
       <div class="badge"><span id="statusDot" class="status-dot dot-wait"></span><span id="statusText">Connecting…</span></div>
       <span class="updated">Updated: <span id="lastUpdated" class="mono">—</span></span>
+      <button id="alertsBtn" class="btn alerts-btn" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>🔔 Alerts <span id="alertsBadge" class="alerts-badge" hidden>0</span></button>
       <button id="themeToggleBtn" class="btn" type="button">☀️ Light</button>
       <button id="logoutBtn" class="btn" type="button" hidden>Sign out</button>
     </div>
@@ -119,6 +120,23 @@
       </section>
     </main>
   </div>
+
+  <div id="alertsBackdrop" class="backdrop" hidden></div>
+  <aside id="alertsDrawer" class="alerts-drawer" role="dialog" aria-modal="true" aria-labelledby="alertsDrawerTitle" hidden>
+    <div class="panel-head">
+      <div>
+        <h2 id="alertsDrawerTitle">Weekly EMA Alerts</h2>
+        <p id="alertsSubtitle" class="muted">50W &amp; 200W EMA · ±0.5% touch or cross</p>
+      </div>
+      <div class="alerts-head-actions">
+        <button id="alertsMarkRead" class="btn btn-ghost small" type="button">Mark read</button>
+        <button id="alertsClose" class="btn" type="button" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div id="alertsFilters" class="alerts-filters" role="group" aria-label="Filter EMA alerts"></div>
+    <div id="alertsList" class="alerts-list"></div>
+  </aside>
+  <div id="alertToasts" class="alert-toasts" aria-live="polite" aria-label="Weekly EMA alert pop-ups"></div>
 
   <div id="backdrop" class="backdrop" hidden></div>
   <aside id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>

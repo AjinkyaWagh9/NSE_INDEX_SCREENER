@@ -101,6 +101,23 @@ async def status(request: Request):
     return get_ctx(request).broadcaster.status
 
 
+@router.get("/api/alerts")
+async def ema_alerts(request: Request, limit: int = Query(50, ge=1, le=200)):
+    """Recent Weekly 50/200 EMA touch alerts."""
+    ctx = get_ctx(request)
+    if ctx.ema_alerts is None:
+        return JSONResponse({"alerts": [], "week_key": None, "tolerance": None})
+    alerts = await asyncio.to_thread(ctx.ema_alerts.recent, limit)
+    return JSONResponse(
+        {
+            "alerts": alerts,
+            "week_key": ctx.ema_alerts.current_week_key(),
+            "tolerance": ctx.ema_alerts.tolerance,
+        },
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @router.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     ctx = ws.app.state.ctx

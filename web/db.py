@@ -23,6 +23,25 @@ CREATE TABLE IF NOT EXISTS fund_snapshots(
   payload_json TEXT NOT NULL, is_current INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS audit_log(
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, actor TEXT, ip TEXT, event TEXT NOT NULL, detail TEXT);
+CREATE TABLE IF NOT EXISTS ema_alerts(
+  id INTEGER PRIMARY KEY,
+  index_id TEXT NOT NULL,
+  index_name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  ema_period INTEGER NOT NULL,
+  week_key TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  crossed INTEGER NOT NULL DEFAULT 0,
+  price REAL NOT NULL,
+  ema_value REAL NOT NULL,
+  prev_week_close REAL NOT NULL,
+  prev_week_ema REAL NOT NULL,
+  dist_pct REAL NOT NULL,
+  triggered_at REAL NOT NULL,
+  triggered_iso TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ema_alerts_dedup
+  ON ema_alerts(index_id, ema_period, week_key, direction);
 """
 
 

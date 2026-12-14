@@ -134,6 +134,16 @@ class ScreenerService:
                 n += 1
         return n
 
+    def bars_and_live(self, index_id: str, today: date) -> tuple[IndexInfo, list[Bar], Optional[float]]:
+        """Cached daily bars and today's live price (or None) for an index."""
+        info = self._by_id[index_id]
+        bars = self._bars.get(index_id)
+        if bars is None:
+            bars = self._bars[index_id] = self.store.bars(index_id)
+        q = self._quotes.get(index_id)
+        live = q is not None and _quote_date(q) == today and q.last_price is not None
+        return info, bars, (q.last_price if live else None)
+
     # ---------- rows ----------
     def row(self, index_id: str, today: date) -> RowData:
         info = self._by_id[index_id]

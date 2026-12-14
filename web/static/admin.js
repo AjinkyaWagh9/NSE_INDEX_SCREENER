@@ -1,4 +1,5 @@
 // Admin page: sign-in, Zerodha connect, live status, AUM upload and the fund side panel.
+import { initEmaAlerts } from "/static/alerts_ui.js";
 import { createScreener, el, initTheme } from "/static/app.js";
 import { initIndexPanel } from "/static/chart.js";
 
@@ -20,6 +21,7 @@ let screener = null;
 let statusTimer = null;
 let pendingUpload = null;
 let noticeTimer = null;
+let emaAlerts = null;
 
 function fundSection(title, list, emptyText) {
   const body = list.length
@@ -90,6 +92,7 @@ function showLogin(message = "") {
   clearInterval(statusTimer);
   statusTimer = null;
   panel.close();
+  if (emaAlerts) emaAlerts.close();
   pendingUpload = null;
   $("commitBtn").hidden = true;
   $("uploadPreview").hidden = true;
@@ -97,6 +100,7 @@ function showLogin(message = "") {
   $("notice").hidden = true;
   $("adminView").hidden = true;
   $("logoutBtn").hidden = true;
+  if ($("alertsBtn")) $("alertsBtn").hidden = true;
   $("loginView").hidden = false;
   $("loginError").textContent = message;
   $("loginUser").focus();
@@ -106,10 +110,18 @@ async function showAdmin(username) {
   $("loginView").hidden = true;
   $("adminView").hidden = false;
   $("logoutBtn").hidden = false;
+  if ($("alertsBtn")) $("alertsBtn").hidden = false;
   $("adminUser").textContent = username;
+  if (!emaAlerts) {
+    emaAlerts = initEmaAlerts({
+      getScreener: () => screener,
+      onSelectIndex: (id, trigger) => { if (screener) panel.open(id, trigger); },
+    });
+  }
   if (!screener) {
     screener = createScreener({ mount: $("screener"), onRowClick: panel.open });
     screener.onUpdate(panel.onRowUpdate);
+    emaAlerts.bindScreener(screener);
   }
   if (!statusTimer) {
     statusTimer = setInterval(() => refreshStatus().catch((e) => {

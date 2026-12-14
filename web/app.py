@@ -22,6 +22,7 @@ from web.auth import AuthError, AuthService, LoginRateLimiter
 from web.broadcaster import Broadcaster
 from web.db import Database
 from web.deps import AppState
+from web.ema_alerts import EmaAlertManager
 from web.fake_feed import FakeFeed
 from web.funds import FundsStore, SheetError
 from web.jobs import Jobs
@@ -73,7 +74,9 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
     if valuation_fetch is None:
         def valuation_fetch(today):
             return fetch_valuation(today, universe)
-    broadcaster = Broadcaster(make_row_builder(service), now_str=lambda: now_ist().strftime("%H:%M:%S"))
+    ema_alerts = EmaAlertManager(service, db)
+    broadcaster = Broadcaster(make_row_builder(service), now_str=lambda: now_ist().strftime("%H:%M:%S"),
+                              on_flush=ema_alerts.evaluate)
     kite_kwargs = dict(kite_kwargs or {})
     # Production LiveFeed runs start()/stop() on one long-lived reactor thread (see web/reactor_thread.py).
     # Tests pass their own feed_factory and never start the reactor; FakeFeed is not wrapped.
@@ -84,13 +87,14 @@ def create_app(settings: Settings, *, kite_kwargs: Optional[dict] = None,
     jobs = Jobs(service, kite, auth, alerts, amfi_fetch=lambda code: fetch_nav_bars(code, nav_cache),
                 on_data_changed=broadcaster.mark_all, valuation=valuation, valuation_fetch=valuation_fetch)
     ctx = AppState(settings, universe, service, db, auth, funds, broadcaster, kite, jobs, LoginRateLimiter(),
-                   valuation=valuation, valuation_fetch=valuation_fetch)
+                   valuation=valuation, valuation_fetch=valuation_fetch, ema_alerts=ema_alerts)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         loop = asyncio.get_running_loop()
         broadcaster.start(loop)
         kite.attach_loop(loop)
+        await asyncio.to_thread(ema_alerts.evaluate)
         try:
             if funds.seed_if_empty(settings.seed_funds_path, universe):
                 log.info("Seeded fund data from %s", settings.seed_funds_path)

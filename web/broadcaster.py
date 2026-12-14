@@ -23,10 +23,12 @@ class Client:
 class Broadcaster:
     def __init__(self, build_rows: Callable[[Optional[Iterable[str]]], list[dict]], *,
                  interval: float = 1.0, queue_size: int = 8, now_str: Callable[[], str],
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time,
+                 on_flush: Optional[Callable[[Optional[list[str]]], list[dict]]] = None):
         self._build_rows = build_rows
         self.interval, self._queue_size = interval, queue_size
         self._now_str, self._clock = now_str, clock
+        self._on_flush = on_flush
         self._clients: set[Client] = set()
         self._lock = threading.Lock()
         self._pending: set[str] = set()
@@ -63,6 +65,19 @@ class Broadcaster:
                 loop.call_soon_threadsafe(self._enqueue_all, msg)
             except RuntimeError:  # loop closed in the meantime
                 pass
+
+    def publish_alerts(self, alerts: list[dict]) -> None:
+        if not alerts:
+            return
+        msg = {"type": "ema_alerts", "alerts": alerts}
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._enqueue_all, msg)
+            except RuntimeError:  # loop closed in the meantime
+                pass
+        else:
+            self._enqueue_all(msg)
 
     # ---------- readers ----------
     @property
@@ -111,6 +126,14 @@ class Broadcaster:
         self.updated_at = self._now_str()
         self._enqueue_all({"type": "quotes", "rows": changed, "updated_at": self.updated_at,
                            "ts": self._clock()})
+        if self._on_flush is not None:
+            try:
+                new_alerts = self._on_flush(None if full else sorted(ids))
+            except Exception:  # noqa: BLE001 - alert evaluation must never break quote broadcast
+                log.exception("on_flush alert evaluation failed")
+            else:
+                if new_alerts:
+                    self._enqueue_all({"type": "ema_alerts", "alerts": new_alerts})
         return True
 
     def _enqueue_all(self, msg: dict) -> None:

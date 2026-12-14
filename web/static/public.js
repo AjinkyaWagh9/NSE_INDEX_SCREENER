@@ -1,3 +1,4 @@
+import { initEmaAlerts } from "/static/alerts_ui.js";
 import { createScreener, el, initTheme } from "/static/app.js";
 import { initIndexPanel } from "/static/chart.js";
 
@@ -14,5 +15,7 @@ const panel = initIndexPanel({
     return [el("div", { class: "panel-footer" }, ...notes)];
   },
 });
+const emaAlerts = initEmaAlerts({ getScreener: () => screener, onSelectIndex: panel.open });
 screener = createScreener({ mount: document.getElementById("screener"), onRowClick: panel.open });
 screener.onUpdate(panel.onRowUpdate);
+emaAlerts.bindScreener(screener);

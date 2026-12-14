@@ -23,6 +23,7 @@ class AppState:
     pending_uploads: dict = field(default_factory=dict)
     valuation: object = None          # web.valuation.ValuationStore
     valuation_fetch: object = None    # callable(today) -> ValuationSnapshot
+    ema_alerts: object = None         # web.ema_alerts.EmaAlertManager
 
 
 def get_ctx(request: Request) -> AppState:

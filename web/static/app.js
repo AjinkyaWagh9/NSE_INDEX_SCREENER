@@ -78,6 +78,7 @@ export function createScreener({ mount, onRowClick = null }) {
     triSort: { col: "1Y", asc: false },
   };
   const listeners = [];
+  const alertListeners = [];
 
   const tabButtons = TABS.map((t) => el("button", {
     class: t === TRI_TAB ? "tab-btn tab-btn-tri" : "tab-btn", type: "button", role: "tab", "data-tab": t, text: t,
@@ -374,6 +375,8 @@ export function createScreener({ mount, onRowClick = null }) {
         }
       } else if (msg.type === "status") {
         setStatus(msg.state, msg.message, msg.updated_at);
+      } else if (msg.type === "ema_alerts") {
+        for (const fn of alertListeners) fn(msg.alerts || []);
       }
     };
     ws.onclose = () => {
@@ -392,6 +395,7 @@ export function createScreener({ mount, onRowClick = null }) {
     getTriRow: (id) => state.tri.rows.find((r) => r.id === id) || null,
     getTriAsOf: () => state.tri.asOf,
     onUpdate: (fn) => { listeners.push(fn); },
+    onEmaAlerts: (fn) => { alertListeners.push(fn); },
     reloadTri: loadTri,
   };
 }

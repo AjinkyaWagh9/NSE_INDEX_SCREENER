@@ -61,3 +61,18 @@ def test_ui_includes_export_menu():
     assert "Download CSV" in app_js
     assert "Download Excel" in app_js
     assert ".export-menu" in app_css
+
+
+def test_ui_includes_weekly_ema_alerts_drawer_and_toasts():
+    admin_html = (STATIC / "admin.html").read_text(encoding="utf-8")
+    index_html = (STATIC / "index.html").read_text(encoding="utf-8")
+    alerts_js = (STATIC / "alerts_ui.js").read_text(encoding="utf-8")
+    app_js = (STATIC / "app.js").read_text(encoding="utf-8")
+    for html in (admin_html, index_html):
+        assert 'id="alertsBtn"' in html
+        assert 'id="alertsDrawer"' in html
+        assert 'id="alertToasts"' in html
+        assert html.count("<div") == html.count("</div>")
+    assert "/api/alerts" in alerts_js
+    assert "ema_alerts" in app_js
+    assert "style=" not in alerts_js
