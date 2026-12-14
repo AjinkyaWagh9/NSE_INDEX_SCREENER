@@ -12,10 +12,17 @@ from screener.core.ema import (
 )
 from web.db import Database
 
+# (direction, crossed) -> label. "Testing" = moved into the +/- band without crossing the EMA.
 DIRECTION_LABELS = {
-    "from_below": "Touched from below",
-    "from_above": "Was above & fell",
+    ("from_below", True): "Crossed above",
+    ("from_below", False): "Testing from below",
+    ("from_above", True): "Crossed below",
+    ("from_above", False): "Testing from above",
 }
+
+
+def direction_label(direction: str, crossed: bool) -> str:
+    return DIRECTION_LABELS.get((direction, bool(crossed)), direction)
 
 
 def _alert_dict(row) -> dict:
@@ -28,7 +35,7 @@ def _alert_dict(row) -> dict:
         "ema_period": row["ema_period"],
         "week_key": row["week_key"],
         "direction": direction,
-        "direction_label": DIRECTION_LABELS.get(direction, direction),
+        "direction_label": direction_label(direction, row["crossed"]),
         "crossed": bool(row["crossed"]),
         "price": row["price"],
         "ema_value": row["ema_value"],
@@ -152,7 +159,7 @@ class EmaAlertManager:
                             "ema_period": t.ema_period,
                             "week_key": t.week_key,
                             "direction": t.direction,
-                            "direction_label": DIRECTION_LABELS[t.direction],
+                            "direction_label": direction_label(t.direction, t.crossed),
                             "crossed": t.crossed,
                             "price": price,
                             "ema_value": ema_val,

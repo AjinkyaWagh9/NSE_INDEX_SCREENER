@@ -13,6 +13,10 @@ from screener.core.universe import IndexInfo
 
 log = logging.getLogger(__name__)
 
+# A live quote whose own previous close disagrees with our stored previous-session close by more than
+# this is treated as stale (seen with Kite debt-index ticks replaying a year-old session) and ignored.
+STALE_PREV_CLOSE_TOL = 0.005
+
 
 @dataclass
 class RowData:
@@ -39,6 +43,13 @@ def _quote_date(q: Quote) -> Optional[date]:
     return ts.date() if ts.tzinfo is None else ts.astimezone(IST).date()  # Kite sends naive IST
 
 
+def _prev_weekday(d: date) -> date:
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 class ScreenerService:
     def __init__(self, universe: list[IndexInfo], store: BarRepository):
         self.universe = universe
@@ -48,6 +59,7 @@ class ScreenerService:
                           if i.source == "kite" and i.kite_instrument_token}
         self._bars: dict[str, list[Bar]] = {}
         self._quotes: dict[str, Quote] = {}
+        self._stale_logged: set[tuple[str, Optional[date]]] = set()
 
     # ---------- history ----------
     def kite_tokens(self) -> list[int]:
@@ -108,10 +120,42 @@ class ScreenerService:
         return failed
 
     # ---------- live ----------
+    def _cached_bars(self, index_id: str) -> list[Bar]:
+        bars = self._bars.get(index_id)
+        if bars is None:
+            bars = self._bars[index_id] = self.store.bars(index_id)
+        return bars
+
+    def _is_stale_quote(self, index_id: str, q: Quote) -> bool:
+        """True when the quote's previous close doesn't match our stored previous-session close."""
+        if not q.prev_close:
+            return False
+        qd = _quote_date(q)
+        prev_bar = next((b for b in reversed(self._cached_bars(index_id))
+                         if qd is None or b.date < qd), None)
+        if prev_bar is None or not prev_bar.close:
+            return False
+        if qd is not None and prev_bar.date != _prev_weekday(qd):
+            return False  # stored history not up to the previous session yet; can't compare, trust the feed
+        mismatch = abs(q.prev_close / prev_bar.close - 1)
+        if mismatch <= STALE_PREV_CLOSE_TOL:
+            return False
+        key = (index_id, qd)
+        if key not in self._stale_logged:
+            self._stale_logged.add(key)
+            log.warning("Ignoring stale live quote for %s: feed prev close %.2f vs stored %s close %.2f "
+                        "(%.2f%% off), last price %.2f", index_id, q.prev_close, prev_bar.date,
+                        prev_bar.close, mismatch * 100, q.last_price)
+        return True
+
     def apply_quotes(self, quotes: Iterable[Quote]) -> set[str]:
         changed = set()
         for q in quotes:
             ix = self._by_token.get(q.instrument_token)
+            if ix and self._is_stale_quote(ix, q):
+                if self._quotes.pop(ix, None) is not None:
+                    changed.add(ix)
+                continue
             if ix:
                 old_q = self._quotes.get(ix)
                 if old_q is None or old_q.last_price != q.last_price:

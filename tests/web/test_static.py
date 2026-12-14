@@ -40,7 +40,8 @@ def test_ui_includes_pri_disclaimer_long_periods_tri_tab_and_aum_date_note():
     assert "AUM as of" in admin_html
     assert "AUM and monthly TRI data, not live index prices" in admin_html
     assert 'id="panelChart"' in admin_html and 'id="panelChart"' in index_html
-    assert "10 DMA" in chart_js and "21 DMA" in chart_js
+    assert "50W EMA" in chart_js and "200W EMA" in chart_js
+    assert "10 DMA" not in chart_js and "21 DMA" not in chart_js
     assert "style=" not in chart_js
 
 

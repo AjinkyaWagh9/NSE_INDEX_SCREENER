@@ -146,3 +146,30 @@ def test_history_returns_bars_and_appends_live_quote(svc):
     assert h2["bars"] == [["2026-11-19", 99.0, 100.0], ["2026-11-23", 101.0, 103.5]]
     with pytest.raises(KeyError):
         svc.history("NO SUCH INDEX", TODAY)
+
+
+def test_stale_quote_with_mismatched_prev_close_is_ignored(svc):
+    # Kite debt-index ticks were seen replaying a year-old session: prev close far from our stored Friday close.
+    svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 20), 1608.0, 1610.07)], "kite")
+    now = datetime(2026, 11, 23, 12, 0)
+    assert svc.apply_quotes([Quote(1, 1562.18, 1562.21, 1561.90, now)]) == set()
+    r = svc.row("NIFTY 50", TODAY).result
+    assert not r.live and r.latest == 1610.07
+    assert svc.bars_and_live("NIFTY 50", TODAY)[2] is None
+    assert svc.capture_closes(datetime(2026, 11, 23, 15, 45, tzinfo=IST)) == 0
+    assert svc.store.bars("NIFTY 50")[-1].date == date(2026, 11, 20)
+
+
+def test_quote_matching_prev_close_is_accepted(svc):
+    svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 20), 1608.0, 1610.07)], "kite")
+    now = datetime(2026, 11, 23, 12, 0)
+    assert svc.apply_quotes([Quote(1, 1611.0, 1610.5, 1610.07, now)]) == {"NIFTY 50"}
+    assert svc.bars_and_live("NIFTY 50", TODAY)[2] == 1611.0
+
+
+def test_previously_accepted_quote_dropped_when_it_turns_stale(svc):
+    svc.store.upsert_bars("NIFTY 50", [Bar(date(2026, 11, 20), 1608.0, 1610.07)], "kite")
+    now = datetime(2026, 11, 23, 12, 0)
+    svc.apply_quotes([Quote(1, 1611.0, 1610.5, 1610.07, now)])
+    assert svc.apply_quotes([Quote(1, 1562.18, 1562.21, 1561.90, now)]) == {"NIFTY 50"}
+    assert svc.bars_and_live("NIFTY 50", TODAY)[2] is None

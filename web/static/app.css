@@ -348,8 +348,8 @@ tr.row-clickable .cell-name::after { content: " ▸"; color: var(--text-muted); 
 }
 .dma-btn.active { opacity: 1; color: var(--text-title); background: var(--badge-bg); border-color: var(--badge-border); }
 .dma-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.dma-dot-10 { background: #f59e0b; }
-.dma-dot-21 { background: #a855f7; }
+.dma-dot-50 { background: #f59e0b; }
+.dma-dot-200 { background: #a855f7; }
 .chart-tf-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
 .chart-tfs { display: flex; flex-wrap: wrap; gap: 3px; }
 .tf-btn {

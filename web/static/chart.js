@@ -17,8 +17,8 @@ const TIMEFRAMES = [
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const TF_GRACE_DAYS = 10;   // a period counts as covered if history starts within this of its start
 const MIN_VIEW_BARS = 10;   // most zoomed-in view
-const DMA10_COLOR = "#f59e0b";
-const DMA21_COLOR = "#a855f7";
+const EMA50_COLOR = "#f59e0b";
+const EMA200_COLOR = "#a855f7";
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 // Date-axis spacings, smallest first: [unit, size, approx days]
 const X_STEPS = [["d", 7, 7], ["d", 14, 14], ["m", 1, 30.44], ["m", 2, 60.9], ["m", 3, 91.3],
@@ -97,13 +97,37 @@ function xLabel(iso, unit) {
   return fmtDate(iso, "short");
 }
 
-function rollingMean(values, window) {
-  const out = new Array(values.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    if (i >= window - 1) out[i] = sum / window;
+// Monday (UTC) of the ISO week containing an ISO date string; identifies the week.
+function weekStart(isoDate) {
+  const t = Date.parse(`${isoDate}T00:00:00Z`);
+  const dow = (new Date(t).getUTCDay() + 6) % 7; // Mon=0 .. Sun=6
+  return t - dow * 86400000;
+}
+
+// Weekly EMA (SMA-seeded, k = 2/(period+1)) evaluated on every daily bar: each day's value is the
+// EMA as of that day, treating that day's close as the in-progress week's close. Matches the
+// server-side alert logic in screener/core/ema.py, so the line equals the alert's EMA value.
+function weeklyEmaByDay(dates, closes, period) {
+  const out = new Array(closes.length).fill(null);
+  const k = 2 / (period + 1);
+  let completed = 0;      // completed weeks so far
+  let seedSum = 0;        // sum of the first (period - 1) completed weekly closes
+  let ema = null;         // EMA at the end of the last completed week
+  let curWeek = null;
+  for (let i = 0; i < closes.length; i++) {
+    const wk = weekStart(dates[i]);
+    if (curWeek !== null && wk !== curWeek) {
+      const wc = closes[i - 1]; // the previous week's final close
+      completed += 1;
+      if (completed < period) seedSum += wc;
+      else if (completed === period) ema = (seedSum + wc) / period;
+      else ema = wc * k + ema * (1 - k);
+    }
+    curWeek = wk;
+    const c = closes[i];
+    const n = completed + 1;
+    if (n === period) out[i] = (seedSum + c) / period;
+    else if (n > period) out[i] = c * k + ema * (1 - k);
   }
   return out;
 }
@@ -136,10 +160,10 @@ export function createChartPanel(mount) {
   const state = {
     indexId: null,
     source: "kite",
-    bars: [],       // [{ d, o, c, dma10, dma21 }]
+    bars: [],       // [{ d, o, c, ema50, ema200 }] (weekly EMAs)
     tf: "1Y",       // timeframe the user picked; may fall back if history is shorter
-    showDma10: true,
-    showDma21: true,
+    showEma50: true,
+    showEma200: true,
     hoverIdx: null, // index into visibleBars
     view: null,     // zoom window { v0, v1 } as float indices into tfBars, or null = whole timeframe
     drag: null,
@@ -157,15 +181,17 @@ export function createChartPanel(mount) {
     onclick: () => { state.tf = label; resetView(); draw(); },
   }));
 
-  const dma10Btn = el("button", {
+  const ema50Btn = el("button", {
     class: "dma-btn active", type: "button", "aria-pressed": "true",
-    onclick: () => toggleDma("showDma10", dma10Btn),
-  }, el("span", { class: "dma-dot dma-dot-10" }), "10 DMA");
+    title: "50-week exponential moving average",
+    onclick: () => toggleDma("showEma50", ema50Btn),
+  }, el("span", { class: "dma-dot dma-dot-50" }), "50W EMA");
 
-  const dma21Btn = el("button", {
+  const ema200Btn = el("button", {
     class: "dma-btn active", type: "button", "aria-pressed": "true",
-    onclick: () => toggleDma("showDma21", dma21Btn),
-  }, el("span", { class: "dma-dot dma-dot-21" }), "21 DMA");
+    title: "200-week exponential moving average",
+    onclick: () => toggleDma("showEma200", ema200Btn),
+  }, el("span", { class: "dma-dot dma-dot-200" }), "200W EMA");
 
   const canvas = el("canvas", { class: "chart-canvas", role: "img", "aria-label": "Index price chart" });
   const overlayMsg = el("div", { class: "chart-overlay-msg", hidden: true });
@@ -180,7 +206,7 @@ export function createChartPanel(mount) {
     el("div", { class: "chart-card" },
       el("div", { class: "chart-head" },
         el("div", { class: "chart-price-row" }, priceEl, chgBadge),
-        el("div", { class: "chart-dma-row" }, dma10Btn, dma21Btn)),
+        el("div", { class: "chart-dma-row" }, ema50Btn, ema200Btn)),
       el("div", { class: "chart-tf-row" },
         el("div", { class: "chart-tfs" }, ...tfButtons),
         rangeNote),
@@ -209,11 +235,12 @@ export function createChartPanel(mount) {
 
   function recomputeDmas() {
     const closes = state.bars.map((b) => b.c);
-    const d10 = rollingMean(closes, 10);
-    const d21 = rollingMean(closes, 21);
+    const dates = state.bars.map((b) => b.d);
+    const e50 = weeklyEmaByDay(dates, closes, 50);
+    const e200 = weeklyEmaByDay(dates, closes, 200);
     for (let i = 0; i < state.bars.length; i++) {
-      state.bars[i].dma10 = d10[i];
-      state.bars[i].dma21 = d21[i];
+      state.bars[i].ema50 = e50[i];
+      state.bars[i].ema200 = e200[i];
     }
   }
 
@@ -357,8 +384,8 @@ export function createChartPanel(mount) {
     let maxVal = -Infinity;
     for (const b of visibleBars) {
       const vals = [b.c];
-      if (state.showDma10 && b.dma10 !== null) vals.push(b.dma10);
-      if (state.showDma21 && b.dma21 !== null) vals.push(b.dma21);
+      if (state.showEma50 && b.ema50 !== null) vals.push(b.ema50);
+      if (state.showEma200 && b.ema200 !== null) vals.push(b.ema200);
       for (const v of vals) {
         if (v < minVal) minVal = v;
         if (v > maxVal) maxVal = v;
@@ -462,7 +489,7 @@ export function createChartPanel(mount) {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // ---- DMAs under the price line ----
+    // ---- weekly EMAs under the price line ----
     const thin = n > 600;
     const drawOverlay = (key, color, dash) => {
       ctx.save();
@@ -480,8 +507,8 @@ export function createChartPanel(mount) {
       ctx.stroke();
       ctx.restore();
     };
-    if (state.showDma21) drawOverlay("dma21", DMA21_COLOR, [5, 3]);
-    if (state.showDma10) drawOverlay("dma10", DMA10_COLOR, [1.5, 2.5]);
+    if (state.showEma200) drawOverlay("ema200", EMA200_COLOR, [5, 3]);
+    if (state.showEma50) drawOverlay("ema50", EMA50_COLOR, [1.5, 2.5]);
 
     // ---- price line ----
     ctx.beginPath();
@@ -566,8 +593,8 @@ export function createChartPanel(mount) {
         rows.push([`Since ${fmtDate(first.d, "short")}`, p.text,
           p.cls === "pos" ? posColor : p.cls === "neg" ? negColor : mutedColor]);
       }
-      if (state.showDma10 && b.dma10 !== null) rows.push(["10 DMA", fmtPrice(b.dma10, isNav), DMA10_COLOR]);
-      if (state.showDma21 && b.dma21 !== null) rows.push(["21 DMA", fmtPrice(b.dma21, isNav), DMA21_COLOR]);
+      if (state.showEma50 && b.ema50 !== null) rows.push(["50W EMA", fmtPrice(b.ema50, isNav), EMA50_COLOR]);
+      if (state.showEma200 && b.ema200 !== null) rows.push(["200W EMA", fmtPrice(b.ema200, isNav), EMA200_COLOR]);
 
       ctx.font = `600 11px ${MONO}`;
       const lineH = 16;
@@ -707,7 +734,7 @@ export function createChartPanel(mount) {
       const data = await res.json();
       if (seq !== state.reqSeq) return;
       state.source = data.source || "kite";
-      state.bars = (data.bars || []).map(([d, o, c]) => ({ d, o, c, dma10: null, dma21: null }));
+      state.bars = (data.bars || []).map(([d, o, c]) => ({ d, o, c, ema50: null, ema200: null }));
       recomputeDmas();
       state.loading = false;
       draw();
@@ -726,7 +753,7 @@ export function createChartPanel(mount) {
     if (!isoDate || last.d === isoDate) {
       last.c = latestPrice;
     } else if (isoDate > last.d) {
-      state.bars.push({ d: isoDate, o: latestPrice, c: latestPrice, dma10: null, dma21: null });
+      state.bars.push({ d: isoDate, o: latestPrice, c: latestPrice, ema50: null, ema200: null });
     }
     recomputeDmas();
     if (!state.drag) draw();

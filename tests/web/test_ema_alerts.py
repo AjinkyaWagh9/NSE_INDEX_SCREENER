@@ -65,7 +65,7 @@ def test_ema_alert_manager_dedups_per_week_and_retriggers_next_week(tmp_path):
     assert first[0]["index_id"] == "NIFTY 50"
     assert first[0]["ema_period"] == 50
     assert first[0]["direction"] == "from_above"
-    assert first[0]["direction_label"] == "Was above & fell"
+    assert first[0]["direction_label"] == "Testing from above"
 
     # Same week: repeated evaluations do NOT duplicate
     assert mgr.evaluate(["NIFTY 50"]) == []
@@ -124,7 +124,7 @@ def test_api_alerts_and_websocket_live_ema_popup(tmp_path, monkeypatch):
             assert alert["index_id"] == "NIFTY 50"
             assert alert["ema_period"] == 50
             assert alert["direction"] == "from_above"
-            assert alert["direction_label"] == "Was above & fell"
+            assert alert["direction_label"] == "Testing from above"
 
         # Persisted in /api/alerts
         res1 = client.get("/api/alerts")

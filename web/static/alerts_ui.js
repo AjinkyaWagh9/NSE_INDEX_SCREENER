@@ -58,14 +58,14 @@ function directionMeta(alert) {
     return {
       cls: "ema-dir-up",
       arrow: "↑",
-      label: alert.direction_label || "Touched from below",
+      label: alert.direction_label || (alert.crossed ? "Crossed above" : "Testing from below"),
       prevNote: "Prev wk below EMA",
     };
   }
   return {
     cls: "ema-dir-down",
     arrow: "↓",
-    label: alert.direction_label || "Was above & fell",
+    label: alert.direction_label || (alert.crossed ? "Crossed below" : "Testing from above"),
     prevNote: "Prev wk above EMA",
   };
 }
