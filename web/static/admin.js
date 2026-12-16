@@ -1,7 +1,7 @@
-// Admin page: sign-in, Zerodha connect, live status, AUM upload and the fund side panel.
-import { initEmaAlerts } from "/static/alerts_ui.js";
+// Admin page: sign-in, 3-tab navigation (Screener / Triggers / Data & Setup), and fund side panel.
 import { createScreener, el, initTheme } from "/static/app.js";
 import { initIndexPanel } from "/static/chart.js";
+import { initTriggersView } from "/static/triggers_ui.js";
 
 const KITE_MESSAGES = {
   signed_out: "Your admin session ended. Sign in and click Connect Zerodha again.",
@@ -21,7 +21,8 @@ let screener = null;
 let statusTimer = null;
 let pendingUpload = null;
 let noticeTimer = null;
-let emaAlerts = null;
+let triggersView = null;
+let lastTriggerRefreshMs = 0;
 
 function fundSection(title, list, emptyText) {
   const body = list.length
@@ -92,44 +93,74 @@ function showLogin(message = "") {
   clearInterval(statusTimer);
   statusTimer = null;
   panel.close();
-  if (emaAlerts) emaAlerts.close();
+  if (triggersView) triggersView.clear();
   pendingUpload = null;
   $("commitBtn").hidden = true;
   $("uploadPreview").hidden = true;
   $("fileInput").value = "";
   $("notice").hidden = true;
   $("adminView").hidden = true;
+  $("adminNav").hidden = true;
   $("logoutBtn").hidden = true;
-  if ($("alertsBtn")) $("alertsBtn").hidden = true;
   $("loginView").hidden = false;
   $("loginError").textContent = message;
   $("loginUser").focus();
 }
 
+const ADMIN_VIEW_KEY = "admin_active_view";
+const VIEW_PANES = { screener: "viewScreener", triggers: "viewTriggers", setup: "viewSetup" };
+
+function switchView(view) {
+  const target = VIEW_PANES[view] ? view : "screener";
+  for (const [key, paneId] of Object.entries(VIEW_PANES)) {
+    const pane = $(paneId);
+    if (pane) pane.hidden = key !== target;
+  }
+  document.querySelectorAll("#adminNav .admin-nav-btn").forEach((btn) => {
+    const active = btn.dataset.view === target;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  try { localStorage.setItem(ADMIN_VIEW_KEY, target); } catch { /* storage blocked */ }
+  if (target === "triggers" && triggersView) {
+    lastTriggerRefreshMs = Date.now();
+    triggersView.reload();
+  }
+}
+
 async function showAdmin(username) {
   $("loginView").hidden = true;
   $("adminView").hidden = false;
+  $("adminNav").hidden = false;
   $("logoutBtn").hidden = false;
-  if ($("alertsBtn")) $("alertsBtn").hidden = false;
   $("adminUser").textContent = username;
-  if (!emaAlerts) {
-    emaAlerts = initEmaAlerts({
-      getScreener: () => screener,
-      onSelectIndex: (id, trigger) => { if (screener) panel.open(id, trigger); },
+  if (!triggersView) {
+    triggersView = initTriggersView({
+      mount: $("triggersMount"),
+      badge: $("triggersBadge"),
+      onSelectIndex: (id, trigger) => panel.open(id, trigger),
     });
   }
   if (!screener) {
     screener = createScreener({ mount: $("screener"), onRowClick: panel.open });
-    screener.onUpdate(panel.onRowUpdate);
-    emaAlerts.bindScreener(screener);
+    screener.onUpdate((rows) => {
+      panel.onRowUpdate(rows);
+      if (triggersView && Date.now() - lastTriggerRefreshMs > 30000) {
+        lastTriggerRefreshMs = Date.now();
+        triggersView.reload();
+      }
+    });
   }
+  let initialView = "screener";
+  try { initialView = localStorage.getItem(ADMIN_VIEW_KEY) || "screener"; } catch { /* storage blocked */ }
+  switchView(initialView);
   if (!statusTimer) {
     statusTimer = setInterval(() => refreshStatus().catch((e) => {
       if (e instanceof ApiError && e.status === 401) showLogin("Your session ended. Please sign in again.");
     }), 15000);
   }
   try {
-    await Promise.all([refreshStatus(), loadFunds(), loadAudit()]);
+    await Promise.all([refreshStatus(), loadFunds(), loadAudit(), triggersView.reload()]);
   } catch (e) {
     handleError(e);
   }
@@ -343,29 +374,13 @@ $("valFetchBtn").addEventListener("click", async () => {
   }
 });
 
-// ---------- data-updates sidebar ----------
-const SIDEBAR_KEY = "admin_sidebar_collapsed";
-function setSidebar(collapsed) {
-  $("dataSidebar").classList.toggle("collapsed", collapsed);
-  const btn = $("sidebarToggle");
-  btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  const narrow = window.matchMedia("(max-width: 900px)").matches;
-  btn.textContent = collapsed ? (narrow ? "▾" : "»") : (narrow ? "▴" : "«");
-  btn.title = collapsed ? "Show data updates" : "Hide data updates";
-  btn.setAttribute("aria-label", btn.title);
-}
-let sidebarCollapsed = window.matchMedia("(max-width: 900px)").matches; // phones start collapsed
-try {
-  const saved = localStorage.getItem(SIDEBAR_KEY);
-  if (saved !== null) sidebarCollapsed = saved === "1";
-} catch { /* storage blocked */ }
-setSidebar(sidebarCollapsed);
-$("sidebarToggle").addEventListener("click", () => {
-  sidebarCollapsed = !sidebarCollapsed;
-  setSidebar(sidebarCollapsed);
-  try { localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0"); } catch { /* storage blocked */ }
+// ---------- navigation ----------
+document.querySelectorAll("#adminNav .admin-nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
 });
-window.matchMedia("(max-width: 900px)").addEventListener("change", () => setSidebar(sidebarCollapsed));
+$("statusBadgeBtn").addEventListener("click", () => {
+  if (!$("adminView").hidden) switchView("setup");
+});
 
 // ---------- start ----------
 async function init() {

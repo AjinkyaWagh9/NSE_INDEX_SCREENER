@@ -10,6 +10,7 @@ from web.broadcaster import CLOSE
 from web.deps import get_ctx
 from web.export import export_returns
 from web.funds import public_tri_payload
+from web.triggers import build_triggers_snapshot
 
 STATIC = Path(__file__).resolve().parent / "static"
 router = APIRouter()
@@ -116,6 +117,14 @@ async def ema_alerts(request: Request, limit: int = Query(50, ge=1, le=200)):
         },
         headers={"Cache-Control": "no-cache"},
     )
+
+
+@router.get("/api/triggers")
+async def triggers(request: Request):
+    """Unified index triggers: 50W/200W EMA, ATH, 12M H/L, 2Y Low, and -10%/-20% from ATH."""
+    ctx = get_ctx(request)
+    payload = await asyncio.to_thread(build_triggers_snapshot, ctx.service, ctx.ema_alerts)
+    return JSONResponse(payload, headers={"Cache-Control": "no-cache"})
 
 
 @router.websocket("/ws")

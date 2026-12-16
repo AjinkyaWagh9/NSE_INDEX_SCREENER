@@ -65,15 +65,26 @@ def test_ui_includes_export_menu():
 
 
 def test_ui_includes_weekly_ema_alerts_drawer_and_toasts():
-    admin_html = (STATIC / "admin.html").read_text(encoding="utf-8")
     index_html = (STATIC / "index.html").read_text(encoding="utf-8")
     alerts_js = (STATIC / "alerts_ui.js").read_text(encoding="utf-8")
     app_js = (STATIC / "app.js").read_text(encoding="utf-8")
-    for html in (admin_html, index_html):
-        assert 'id="alertsBtn"' in html
-        assert 'id="alertsDrawer"' in html
-        assert 'id="alertToasts"' in html
-        assert html.count("<div") == html.count("</div>")
+    assert 'id="alertsBtn"' in index_html
+    assert 'id="alertsDrawer"' in index_html
+    assert 'id="alertToasts"' in index_html
+    assert index_html.count("<div") == index_html.count("</div>")
     assert "/api/alerts" in alerts_js
     assert "ema_alerts" in app_js
     assert "style=" not in alerts_js
+
+
+def test_admin_uses_three_tab_shell_and_segregated_triggers():
+    admin_html = (STATIC / "admin.html").read_text(encoding="utf-8")
+    triggers_js = (STATIC / "triggers_ui.js").read_text(encoding="utf-8")
+    assert 'id="adminNav"' in admin_html
+    assert 'id="navTriggers"' in admin_html
+    assert 'id="triggersMount"' in admin_html
+    assert 'id="viewSetup"' in admin_html
+    assert 'id="alertToasts"' not in admin_html
+    assert admin_html.count("<div") == admin_html.count("</div>")
+    assert "/api/triggers" in triggers_js
+    assert "style=" not in triggers_js

@@ -14,11 +14,15 @@
     <div class="brand">
       <div class="logo">NSE</div>
       <h1 class="title">Index Screener · Admin</h1>
+      <nav id="adminNav" class="admin-nav" role="tablist" aria-label="Admin sections" hidden>
+        <button id="navScreener" class="admin-nav-btn active" type="button" role="tab" aria-selected="true" data-view="screener">Screener</button>
+        <button id="navTriggers" class="admin-nav-btn" type="button" role="tab" aria-selected="false" data-view="triggers">Triggers <span id="triggersBadge" class="alerts-badge" hidden>0</span></button>
+        <button id="navSetup" class="admin-nav-btn" type="button" role="tab" aria-selected="false" data-view="setup">Data &amp; Setup</button>
+      </nav>
     </div>
     <div class="header-actions">
-      <div class="badge"><span id="statusDot" class="status-dot dot-wait"></span><span id="statusText">Connecting…</span></div>
+      <button id="statusBadgeBtn" class="badge badge-btn" type="button" title="View Zerodha connection &amp; data status"><span id="statusDot" class="status-dot dot-wait"></span><span id="statusText">Connecting…</span></button>
       <span class="updated">Updated: <span id="lastUpdated" class="mono">—</span></span>
-      <button id="alertsBtn" class="btn alerts-btn" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>🔔 Alerts <span id="alertsBadge" class="alerts-badge" hidden>0</span></button>
       <button id="themeToggleBtn" class="btn" type="button">☀️ Light</button>
       <button id="logoutBtn" class="btn" type="button" hidden>Sign out</button>
     </div>
@@ -35,108 +39,96 @@
     </form>
   </main>
 
-  <div id="adminView" class="admin-layout" hidden>
-    <aside id="dataSidebar" class="admin-sidebar" aria-label="Data updates">
-      <div class="sidebar-head">
-        <h2 class="section-label sidebar-title">Data updates</h2>
-        <button id="sidebarToggle" class="btn btn-ghost icon-btn" type="button" aria-expanded="true"
-                aria-controls="sidebarBody" title="Hide data updates">«</button>
-      </div>
-      <div id="sidebarBody" class="sidebar-body">
-        <div class="card data-card">
-          <div class="data-head">
-            <div>
-              <h3 class="data-title">Fund data</h3>
-              <p class="muted small">AUM &amp; monthly TRI returns · shortlist workbook (.xlsx)</p>
-            </div>
-            <span class="asof-chip">AUM as of <strong id="fundsAsOf">—</strong></span>
-          </div>
-          <form id="uploadForm" class="upload-form">
-            <input id="fileInput" class="file-input" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-            <button id="checkBtn" class="btn btn-primary" type="submit">Check file</button>
-          </form>
-          <div id="uploadPreview" class="preview" hidden></div>
-          <div class="data-foot">
-            <div class="row-gap">
-              <button id="commitBtn" class="btn btn-primary" type="button" hidden>Confirm upload</button>
-              <button id="rollbackBtn" class="btn btn-ghost" type="button" hidden>Roll back to previous</button>
-            </div>
-            <p class="muted tiny">The date is for the AUM and monthly TRI data, not live index prices.</p>
-          </div>
-        </div>
-
-        <div class="card data-card">
-          <div class="data-head">
-            <div>
-              <h3 class="data-title">P/E &amp; P/B</h3>
-              <p class="muted small">Index valuation · NSE daily closing file (.csv)</p>
-            </div>
-            <span class="asof-chip">As of <strong id="valAsOf">—</strong></span>
-          </div>
-          <form id="valForm" class="upload-form">
-            <input id="valFile" class="file-input" type="file" accept=".csv,text/csv" required>
-            <button id="valUploadBtn" class="btn btn-primary" type="submit">Upload CSV</button>
-          </form>
-          <div class="data-foot">
-            <div class="row-gap row-center">
-              <button id="valFetchBtn" class="btn btn-ghost" type="button">Fetch from NSE now</button>
-              <span id="valSource" class="muted tiny">Fetched automatically every evening after 6:30 pm IST.</span>
-            </div>
-            <p class="muted tiny">If the automatic fetch fails, download <a id="valLink" href="https://archives.nseindia.com/content/indices/" target="_blank" rel="noopener noreferrer">the latest file from NSE</a> and upload it here.</p>
-          </div>
-        </div>
-      </div>
-    </aside>
+  <div id="adminView" class="admin-shell" hidden>
     <main class="admin-main">
-      <section class="card conn-card" aria-labelledby="connTitle">
-        <div class="conn-main">
-          <div class="conn-head">
-            <h2 id="connTitle" class="section-label">Zerodha connection</h2>
-            <span id="kiteState" class="conn-state">—</span>
-          </div>
-          <p id="kiteDetail" class="muted small"></p>
-          <div class="row-gap row-center">
-            <button id="connectBtn" class="btn btn-primary" type="button">Connect Zerodha</button>
-            <details class="paste">
-              <summary>Paste token instead</summary>
-              <form id="pasteForm">
-                <input id="pasteInput" class="input" type="password" placeholder="Redirected address or access token" maxlength="2048" required>
-                <button class="btn" type="submit">Connect</button>
-              </form>
-            </details>
-          </div>
-        </div>
-        <dl class="facts conn-facts">
-          <dt>Last tick</dt><dd id="lastTick" class="mono">—</dd>
-          <dt>Viewers</dt><dd id="viewers" class="mono">—</dd>
-          <dt>Signed in as</dt><dd id="adminUser" class="mono">—</dd>
-        </dl>
-      </section>
       <div id="offlineBanner" class="banner" role="status" hidden></div>
-      <div id="screener"></div>
-      <section class="card">
-        <h2 class="section-label">Recent activity</h2>
-        <ol id="auditList" class="audit"></ol>
+
+      <section id="viewScreener" class="admin-view-pane" role="tabpanel" aria-labelledby="navScreener">
+        <div id="screener"></div>
+      </section>
+
+      <section id="viewTriggers" class="admin-view-pane" role="tabpanel" aria-labelledby="navTriggers" hidden>
+        <div id="triggersMount"></div>
+      </section>
+
+      <section id="viewSetup" class="admin-view-pane" role="tabpanel" aria-labelledby="navSetup" hidden>
+        <div class="setup-grid">
+          <section class="card conn-card setup-span" aria-labelledby="connTitle">
+            <div class="conn-main">
+              <div class="conn-head">
+                <h2 id="connTitle" class="section-label">Zerodha connection</h2>
+                <span id="kiteState" class="conn-state">—</span>
+              </div>
+              <p id="kiteDetail" class="muted small"></p>
+              <div class="row-gap row-center">
+                <button id="connectBtn" class="btn btn-primary" type="button">Connect Zerodha</button>
+                <details class="paste">
+                  <summary>Paste token instead</summary>
+                  <form id="pasteForm">
+                    <input id="pasteInput" class="input" type="password" placeholder="Redirected address or access token" maxlength="2048" required>
+                    <button class="btn" type="submit">Connect</button>
+                  </form>
+                </details>
+              </div>
+            </div>
+            <dl class="facts conn-facts">
+              <dt>Last tick</dt><dd id="lastTick" class="mono">—</dd>
+              <dt>Viewers</dt><dd id="viewers" class="mono">—</dd>
+              <dt>Signed in as</dt><dd id="adminUser" class="mono">—</dd>
+            </dl>
+          </section>
+
+          <div class="card data-card">
+            <div class="data-head">
+              <div>
+                <h3 class="data-title">Fund data</h3>
+                <p class="muted small">AUM &amp; monthly TRI returns · shortlist workbook (.xlsx)</p>
+              </div>
+              <span class="asof-chip">AUM as of <strong id="fundsAsOf">—</strong></span>
+            </div>
+            <form id="uploadForm" class="upload-form">
+              <input id="fileInput" class="file-input" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+              <button id="checkBtn" class="btn btn-primary" type="submit">Check file</button>
+            </form>
+            <div id="uploadPreview" class="preview" hidden></div>
+            <div class="data-foot">
+              <div class="row-gap">
+                <button id="commitBtn" class="btn btn-primary" type="button" hidden>Confirm upload</button>
+                <button id="rollbackBtn" class="btn btn-ghost" type="button" hidden>Roll back to previous</button>
+              </div>
+              <p class="muted tiny">The date is for the AUM and monthly TRI data, not live index prices.</p>
+            </div>
+          </div>
+
+          <div class="card data-card">
+            <div class="data-head">
+              <div>
+                <h3 class="data-title">P/E &amp; P/B</h3>
+                <p class="muted small">Index valuation · NSE daily closing file (.csv)</p>
+              </div>
+              <span class="asof-chip">As of <strong id="valAsOf">—</strong></span>
+            </div>
+            <form id="valForm" class="upload-form">
+              <input id="valFile" class="file-input" type="file" accept=".csv,text/csv" required>
+              <button id="valUploadBtn" class="btn btn-primary" type="submit">Upload CSV</button>
+            </form>
+            <div class="data-foot">
+              <div class="row-gap row-center">
+                <button id="valFetchBtn" class="btn btn-ghost" type="button">Fetch from NSE now</button>
+                <span id="valSource" class="muted tiny">Fetched automatically every evening after 6:30 pm IST.</span>
+              </div>
+              <p class="muted tiny">If the automatic fetch fails, download <a id="valLink" href="https://archives.nseindia.com/content/indices/" target="_blank" rel="noopener noreferrer">the latest file from NSE</a> and upload it here.</p>
+            </div>
+          </div>
+
+          <section class="card setup-span">
+            <h2 class="section-label">Recent activity</h2>
+            <ol id="auditList" class="audit"></ol>
+          </section>
+        </div>
       </section>
     </main>
   </div>
-
-  <div id="alertsBackdrop" class="backdrop" hidden></div>
-  <aside id="alertsDrawer" class="alerts-drawer" role="dialog" aria-modal="true" aria-labelledby="alertsDrawerTitle" hidden>
-    <div class="panel-head">
-      <div>
-        <h2 id="alertsDrawerTitle">Weekly EMA Alerts</h2>
-        <p id="alertsSubtitle" class="muted">50W &amp; 200W EMA · ±0.5% touch or cross</p>
-      </div>
-      <div class="alerts-head-actions">
-        <button id="alertsMarkRead" class="btn btn-ghost small" type="button">Mark read</button>
-        <button id="alertsClose" class="btn" type="button" aria-label="Close">✕</button>
-      </div>
-    </div>
-    <div id="alertsFilters" class="alerts-filters" role="group" aria-label="Filter EMA alerts"></div>
-    <div id="alertsList" class="alerts-list"></div>
-  </aside>
-  <div id="alertToasts" class="alert-toasts" aria-live="polite" aria-label="Weekly EMA alert pop-ups"></div>
 
   <div id="backdrop" class="backdrop" hidden></div>
   <aside id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>

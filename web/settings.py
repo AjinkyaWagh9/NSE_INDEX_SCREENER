@@ -52,10 +52,19 @@ class Settings:
         env = get("ENV", "dev")
         if env not in ("dev", "prod"):
             raise SettingsError("ENV must be 'dev' or 'prod'")
+        kite_api_key = get("KITE_API_KEY")
+        kite_api_secret = get("KITE_API_SECRET")
+        if environ is os.environ and env == "dev" and (not kite_api_key or not kite_api_secret):
+            try:
+                import screener.secrets_local as local_secrets
+                kite_api_key = kite_api_key or str(getattr(local_secrets, "KITE_API_KEY", "") or "").strip()
+                kite_api_secret = kite_api_secret or str(getattr(local_secrets, "KITE_API_SECRET", "") or "").strip()
+            except ImportError:
+                pass
         s = cls(
             env=env,
-            kite_api_key=get("KITE_API_KEY"),
-            kite_api_secret=get("KITE_API_SECRET"),
+            kite_api_key=kite_api_key,
+            kite_api_secret=kite_api_secret,
             kite_allowed_user_ids=frozenset(
                 u.strip().upper() for u in get("KITE_ALLOWED_USER_IDS").split(",") if u.strip()),
             token_enc_key=get("TOKEN_ENC_KEY"),
