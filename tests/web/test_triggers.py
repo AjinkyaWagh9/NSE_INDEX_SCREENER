@@ -4,7 +4,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from screener.core.returns import Bar
-from screener.core.triggers import detect_price_triggers
+from screener.core.triggers import detect_ema_triggers, detect_price_triggers
 from web.app import create_app
 from web.settings import Settings
 
@@ -39,6 +39,26 @@ def test_detect_10_and_20_below_ath_and_lows():
 
     _, events_25 = detect_price_triggers(bars, today=date(2026, 12, 16), live_price=150.0)
     assert {"dd_20", "low_12m", "low_2y"}.issubset({e.type for e in events_25})
+
+
+def test_detect_ema_triggers_below_and_active_above():
+    # 210 weekly bars: steady at 100, then drop to 80 (below both 50W and 200W EMA)
+    closes_below = [100.0] * 205 + [80.0] * 5
+    bars_below = _make_bars(closes_below)
+    ev_below = detect_ema_triggers(bars_below)
+    by_type = {e.type: e for e in ev_below}
+    assert "ema_50" in by_type and by_type["ema_50"].tone == "neg" and by_type["ema_50"].dist_pct < 0
+    assert "ema_200" in by_type and by_type["ema_200"].tone == "neg" and by_type["ema_200"].dist_pct < 0
+
+    # Active this week (e.g. touched earlier in week) and now above 200W EMA -> tone must be "pos"
+    closes_above = [100.0] * 209 + [105.0]
+    bars_above = _make_bars(closes_above)
+    ev_above = detect_ema_triggers(bars_above, active_periods=(200,))
+    assert len(ev_above) == 1
+    assert ev_above[0].type == "ema_200"
+    assert ev_above[0].tone == "pos"
+    assert ev_above[0].dist_pct > 0
+    assert "above" in ev_above[0].detail.lower()
 
 
 def test_triggers_endpoint_returns_grouped_snapshot(tmp_path):

@@ -62,6 +62,14 @@ function directionMeta(alert) {
       prevNote: "Prev wk below EMA",
     };
   }
+  if (!alert.crossed && typeof alert.dist_pct === "number" && alert.dist_pct >= 0) {
+    return {
+      cls: "ema-dir-up",
+      arrow: "↑",
+      label: alert.direction_label || "Testing from above",
+      prevNote: "Above EMA",
+    };
+  }
   return {
     cls: "ema-dir-down",
     arrow: "↓",
