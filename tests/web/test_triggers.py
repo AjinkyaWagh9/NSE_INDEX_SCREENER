@@ -79,3 +79,4 @@ def test_triggers_endpoint_returns_grouped_snapshot(tmp_path):
         assert "all" in data["counts"]
         assert "ema_50" in data["counts"]
         assert "ath" in data["counts"]
+        assert all(r["category"] != "Debt" for r in data["triggers"])
