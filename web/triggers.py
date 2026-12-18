@@ -42,7 +42,7 @@ def build_triggers_snapshot(service, ema_alerts=None, *, today=None) -> dict:
     order_idx = {t: i for i, t in enumerate(TRIGGER_ORDER)}
 
     for info in service.universe:
-        if info.source == "none" or info.category == "Debt":
+        if info.source == "none" or info.tab == "debt":
             continue
         try:
             _, bars, live_price = service.bars_and_live(info.id, ref_date)

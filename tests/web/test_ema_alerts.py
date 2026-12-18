@@ -132,3 +132,19 @@ def test_api_alerts_and_websocket_live_ema_popup(tmp_path, monkeypatch):
         body = res1.json()
         assert len(body["alerts"]) == 1
         assert body["alerts"][0]["index_id"] == "NIFTY 50"
+
+
+def test_ema_alert_manager_excludes_debt_indices(tmp_path):
+    app, _ = _build_app(tmp_path)
+    ctx = app.state.ctx
+    debt_info = next(i for i in ctx.universe if i.tab == "debt" and i.source == "kite")
+
+    start = date(2025, 1, 6)
+    closes = [100.0] * 59 + [104.0, 100.2]
+    _seed_weekly_bars(ctx.service, debt_info.id, closes, start)
+    last_fri = start + timedelta(days=(len(closes) - 1) * 7 + 4)
+
+    now = datetime(last_fri.year, last_fri.month, last_fri.day, 15, 0, tzinfo=IST)
+    mgr = EmaAlertManager(ctx.service, ctx.db, clock=lambda: now)
+    assert mgr.evaluate([debt_info.id]) == []
+    assert mgr.evaluate() == []

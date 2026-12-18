@@ -99,7 +99,7 @@ class EmaAlertManager:
                 info, bars, live_price = self._service.bars_and_live(ix, today)
             except KeyError:
                 continue
-            if info.source == "none" or not bars:
+            if info.source == "none" or info.tab == "debt" or not bars:
                 continue
             touches = detect_weekly_ema_touches(
                 bars,

@@ -79,4 +79,32 @@ def test_triggers_endpoint_returns_grouped_snapshot(tmp_path):
         assert "all" in data["counts"]
         assert "ema_50" in data["counts"]
         assert "ath" in data["counts"]
-        assert all(r["category"] != "Debt" for r in data["triggers"])
+        debt_ids = {i.id for i in app.state.ctx.universe if i.tab == "debt"}
+        assert debt_ids
+        assert all(r["index_id"] not in debt_ids for r in data["triggers"])
+
+
+def test_triggers_exclude_debt_indices_even_when_hitting_trigger(tmp_path):
+    from datetime import date, timedelta
+    from screener.core.returns import Bar
+    from web.triggers import build_triggers_snapshot
+
+    env = {
+        "SCREENER_DATA_DIR": str(tmp_path),
+        "ADMIN_SESSION_SECRET": "x" * 32,
+        "KITE_TOKEN_KEY": Fernet.generate_key().decode(),
+        "SCREENER_ENV": "dev",
+        "FAKE_FEED": "0",
+    }
+    app = create_app(Settings.from_env(env), start_background=False)
+    ctx = app.state.ctx
+    debt_info = next(i for i in ctx.universe if i.tab == "debt" and i.source == "kite")
+
+    start = date(2025, 1, 6)
+    closes = [100.0] * 59 + [104.0, 100.2]
+    bars = [Bar(start + timedelta(days=w * 7 + 4), c, c) for w, c in enumerate(closes)]
+    ctx.service.store.upsert_bars(debt_info.id, bars, debt_info.source)
+    ctx.service._bars.pop(debt_info.id, None)
+
+    snap = build_triggers_snapshot(ctx.service, today=bars[-1].date)
+    assert all(r["index_id"] != debt_info.id for r in snap["triggers"])
